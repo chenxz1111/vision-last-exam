@@ -1,0 +1,55 @@
+{
+  "85": {
+    "task": "geo-tide-dial-001",
+    "commit": "d7f3b489b2970ed358210e7685308c640da25460",
+    "sha256": {
+      "instruction.md": "70fae15c1bb7f697a872bfec6b9226f43b0cb46e73c43f29309c6ddbd856c846",
+      "tests/gt.json": "b656351e2b9da586c98e95902a2f61f20ce0f8647d1b0251aac440086ea6409d",
+      "tests/test.sh": "2b8a57b5e0f8892cd60d1d7415896bc8d6a18dd6774698bdfd1f98a16ccd5c5c",
+      "tests/evaluate.py": "d3cecc7574c33dd891c586f732459674f4eace9dee38d9d51b0d518d95e2092c",
+      "environment/assets/T1.png": "6150c409399b3bec149b61fb1a9555d7a561774c27995d44812a6d7cc7ceb689",
+      "environment/assets/T2.png": "dbc661cad5e893495a4baeeaefefed102239905e1e5a592cf9fad07d412d059c",
+      "environment/assets/T3.png": "7e3de0abbd420aa0c45094a82830c13522e7ab39434449c1376b14fea4f07213",
+      "environment/assets/T4.png": "5ef927bbb27ef207f43f2d8601dcec87ea2fc9b81c189f2628abd1cadb980ecd"
+    }
+  },
+  "86": {
+    "task": "ind-relay-probe-001",
+    "commit": "24d5a9c18868b4c29d21ab60d32da5887328bb6a",
+    "sha256": {
+      "instruction.md": "2b0b7d8c6c738d430f42887616b467cd292e1739ab8fa711c8e805dfdd828578",
+      "tests/gt.json": "1b97bf7f6aaa13b27119eb2d7944736d141d6518c0b773d625ef0a92950230e8",
+      "tests/test.sh": "2b8a57b5e0f8892cd60d1d7415896bc8d6a18dd6774698bdfd1f98a16ccd5c5c",
+      "tests/evaluate.py": "d3cecc7574c33dd891c586f732459674f4eace9dee38d9d51b0d518d95e2092c",
+      "environment/assets/bench.mp4": "d90f832b7f3f7e9c517ee70f0e041afdfd912699e4d0bf997d00116d6ea18655"
+    }
+  },
+  "95": {
+    "task": "trans-path-encounter-001",
+    "commit": "d42ae6018f6a80fd207fdd15803a7e2a6251b075",
+    "sha256": {
+      "instruction.md": "6cceef4155667c5c08686b4d31fdad86bee9795be17969f25b74e87b2ac00449",
+      "tests/gt.json": "ef79cbce06ce9395913d21ce92f2da43d7e5d0f33b72e749138add6ebaccf28a",
+      "tests/test.sh": "719ab27db72d7240b2c009e84f2938401f061d91da86f41513702892c7fe842b",
+      "tests/evaluate.py": "fbbd6d3a0c1e73a0a7a397eb4e6cfec15d8ebd5327a3b94f6d7f2eeccd42d4d3",
+      "environment/assets/traffic.mp4": "32a16d511619c2d9de73c6f423460d5ea703d59cca042538296b541a4e3b15dc",
+      "solution/solve.py": "0b6431bcbb083571fc761cb63971f7a187f46b7ab5a5538ff7f960bfcea28fc1"
+    }
+  },
+  "119": {
+    "task": "art-textile-register-001",
+    "commit": "d69f712b9d075fbe6e1448cd9084f218cf2c4365",
+    "sha256": {
+      "instruction.md": "9373a7544d40148bd44ca6bfe7a3e7ae711a7b67b0763f10daeee8fe9996b41f",
+      "tests/gt.json": "9a5e08194d03630ad597f3b81c7bddfaf4aca679961670c1030324cb1774737a",
+      "tests/test.sh": "719ab27db72d7240b2c009e84f2938401f061d91da86f41513702892c7fe842b",
+      "tests/evaluate.py": "fbbd6d3a0c1e73a0a7a397eb4e6cfec15d8ebd5327a3b94f6d7f2eeccd42d4d3",
+      "environment/assets/readings.csv": "6d9141f2ae5bae94cd99a5ba34acefbdba73c819e9dce08067936b4fc1aa30f6",
+      "environment/assets/B.jpg": "8bff6b9066c6bc2f6010c9fb9fe5c9d6ba602b9e9c4ddc4a472e69bc879c9406",
+      "environment/assets/C.jpg": "91ecd520a363c8333597afc18139356fa45413d1e910faffcc9ce38026940c80",
+      "environment/assets/A.jpg": "686345b60189920a421e3b6d6ada1282649383d24649e76153f656acbeffbb94",
+      "environment/assets/targets.csv": "5340bf49b4682c06e2e68ebdfd0223da610120b360f6c489b7b8732f0875cb4f",
+      "environment/assets/footprint.csv": "eb11b84d3c714177fc4024d399eeabd09c6b87f0d20bb5c1bf27dd33b9483333"
+    }
+  }
+}
