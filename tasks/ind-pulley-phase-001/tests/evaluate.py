@@ -1,87 +1,64 @@
 #!/usr/bin/env python3
-"""Strict evaluator for ind-pulley-phase-001."""
+"""Grade an exact discrete report. No numeric coercion or acceptance of duplicate keys."""
+
 import argparse
 import json
+import stat
 from pathlib import Path
 
 
-def write_outputs(reward_path: Path, report_path: Path, reward: float, report: dict):
-    reward_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    reward_path.write_text(f"{int(round(reward))}\n", encoding="utf-8")
-    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report))
+def reject(value):
+    raise ValueError(f"Invalid value {value!r}")
 
 
-def circ_diff(a: float, b: float, mod: float) -> float:
-    d = abs((a % mod) - (b % mod))
-    return min(d, mod - d)
+def unique_object(items):
+    out = {}
+    for key, value in items:
+        if key in out:
+            raise ValueError("duplicate key")
+        out[key] = value
+    return out
+
+
+def identical(expected, got):
+    if type(got) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return expected.keys() == got.keys() and all(
+            identical(v, got[k]) for k, v in expected.items()
+        )
+    return got == expected
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--gt", required=True)
-    ap.add_argument("--pred", required=True)
-    ap.add_argument("--reward", required=True)
-    ap.add_argument("--report", required=True)
-    args = ap.parse_args()
-
-    gt = json.loads(Path(args.gt).read_text(encoding="utf-8"))
-    pred_path = Path(args.pred)
-
-    if not pred_path.exists():
-        write_outputs(Path(args.reward), Path(args.report), 0.0, {"reward": 0, "reason": "answer.json missing"})
-        return
+    p = argparse.ArgumentParser()
+    for key in ("gt", "pred", "reward", "report"):
+        p.add_argument("--" + key, type=Path, required=True)
+    args = p.parse_args()
+    gt = json.loads(args.gt.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     try:
-        ans = json.loads(pred_path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        write_outputs(Path(args.reward), Path(args.report), 0.0, {"reward": 0, "reason": f"invalid json: {exc}"})
-        return
-    if not isinstance(ans, dict):
-        write_outputs(Path(args.reward), Path(args.report), 0.0, {"reward": 0, "reason": "answer must be JSON object"})
-        return
-
-    dir_ok = str(ans.get("rotation_direction", "")).strip().lower() == gt["rotation_direction"]
-    try:
-        order_ok = int(ans.get("clicks_per_revolution")) == int(gt["clicks_per_revolution"])
-    except Exception:
-        order_ok = False
-    try:
-        phase_err = circ_diff(float(ans.get("lug_trigger_phase_deg")), float(gt["lug_trigger_phase_deg"]), float(gt["phase_mod_deg"]))
-        phase_ok = phase_err <= float(gt["phase_tol_deg"])
-    except Exception:
-        phase_err = None
-        phase_ok = False
-
-    rpms_pred = ans.get("stroke_rpms")
-    rpm_checks = {}
-    all_rpms_ok = isinstance(rpms_pred, dict)
-    if isinstance(rpms_pred, dict):
-        for wid, ref_rpm in gt["stroke_rpms"].items():
-            try:
-                val = float(rpms_pred[wid])
-                rel = abs(val - ref_rpm) / ref_rpm
-                ok = rel <= float(gt["rpm_rel_tol"])
-                rpm_checks[wid] = {"pred": val, "ref": ref_rpm, "rel_err": round(rel, 4), "ok": ok}
-                if not ok:
-                    all_rpms_ok = False
-            except Exception:
-                rpm_checks[wid] = {"pred": None, "ref": ref_rpm, "ok": False}
-                all_rpms_ok = False
-
-    reward = 1.0 if (dir_ok and order_ok and phase_ok and all_rpms_ok) else 0.0
-    write_outputs(
-        Path(args.reward), Path(args.report), reward,
-        {
-            "reward": int(reward),
-            "dir_ok": dir_ok,
-            "order_ok": order_ok,
-            "phase_ok": phase_ok,
-            "phase_err_deg": round(phase_err, 2) if phase_err is not None else None,
-            "all_rpms_ok": all_rpms_ok,
-            "rpm_checks": rpm_checks,
-        },
-    )
+        if not stat.S_ISREG(args.pred.lstat().st_mode):
+            raise ValueError("answer must be a regular file")
+        with args.pred.open("rb") as f:
+            data = f.read(16385)
+        if len(data) > 16384:
+            raise ValueError("oversize")
+        answer = json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=unique_object,
+            parse_constant=reject,
+            parse_float=reject,
+        )
+        good = identical(gt, answer)
+        reason = "exact match" if good else "incorrect answer or schema"
+    except (OSError, ValueError, RecursionError):
+        good, reason = False, "missing or invalid JSON"
+    args.reward.parent.mkdir(parents=True, exist_ok=True)
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.reward.write_text(f"{int(good)}\n", encoding="utf-8")
+    report = json.dumps({"reward": int(good), "reason": reason}) + "\n"
+    args.report.write_text(report, encoding="utf-8")
+    print(report, end="")
 
 
 if __name__ == "__main__":
