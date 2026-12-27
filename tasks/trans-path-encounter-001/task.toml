@@ -12,7 +12,7 @@ keywords = ["vle", "motion", "projective-geometry", "tracking", "temporal-order"
 [metadata]
 benchmark = "Vision's Last Exam (VLE)"
 domain = "D06 Transportation & Aerospace"
-capability = "II. Hyper-Capacity"
+capability = "III. Super-Decoding"
 modality = "silent_video"
 source_platform = "UCI Machine Learning Repository"
 source_id = "10.24432/C5189C"
