@@ -2,12 +2,11 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[2]
 
@@ -19,10 +18,13 @@ class DistanceTests(unittest.TestCase):
         for key, (x, y) in gt.items():
             dx, dy = offsets.get(key, (0.0, 0.0))
             shots[key] = [round(x + dx, 4), round(y + dy, 4)]
+        return self.check_json(json.dumps({"shots": shots}), expected)
+
+    def check_json(self, answer, expected, valid=True):
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
             log = work / "log"
-            (work / "answer.json").write_text(json.dumps({"shots": shots}))
+            (work / "answer.json").write_text(answer)
             subprocess.run(
                 ["bash", str(TASK / "tests/test.sh")],
                 env={**os.environ, "VLE_PYTHON": sys.executable,
@@ -30,10 +32,45 @@ class DistanceTests(unittest.TestCase):
                 cwd=work, check=True, capture_output=True, text=True,
             )
             report = json.loads((log / "report.json").read_text())
-            self.assertTrue(report["valid_format"])
+            self.assertEqual(report["valid_format"], valid)
             self.assertEqual(int((log / "reward.txt").read_text()), expected)
             self.assertEqual(report["reward"], expected)
             return report
+
+    def check_token(self, shot, axis, token, expected, valid=True):
+        # Insert the literal directly, without a float round trip in the test.
+        shots = json.loads((TASK / "tests/gt.json").read_text())["shots"]
+        shots[shot][axis] = "TOKEN"
+        answer = json.dumps({"shots": shots}).replace('"TOKEN"', token)
+        self.check_json(answer, expected, valid)
+
+    def test_literal_max_boundary(self):
+        self.check_token("1", 0, "0.3768", 1)
+        self.check_token("1", 0, "0.37680000000000001", 0)
+        self.check_token("1", 0, "0.3768" + "0" * 30 + "1", 0)
+
+    def test_tiny_perpendicular_offset(self):
+        shots = json.loads((TASK / "tests/gt.json").read_text())["shots"]
+        shots["1"] = [0.3768, "Y"]
+        answer = json.dumps({"shots": shots}).replace('"Y"', "0.38300000000000001")
+        self.check_json(answer, 0)
+
+    def test_invalid_coordinates(self):
+        for shot, axis, token in [
+            ("8", 1, "true"),
+            ("1", 0, '"0.2268"'),
+            ("1", 0, "1" + "0" * 320),
+            ("8", 1, "1.00000000000000001"),
+            ("1", 0, "-1e-400"),
+            ("1", 0, "NaN"),
+            ("1", 0, "Infinity"),
+        ]:
+            with self.subTest(token=token):
+                self.check_token(shot, axis, token, 0, valid=False)
+
+    def test_numeric_tokens(self):
+        self.check_token("8", 1, "1", 1)
+        self.check_token("1", 0, "3768e-4", 1)
 
     def test_reference(self):
         self.check_reward({}, 1)
