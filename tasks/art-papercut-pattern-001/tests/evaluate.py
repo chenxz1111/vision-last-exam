@@ -14,7 +14,7 @@ def unique(pairs):
 
 def normalize(text):
     return " ".join(unicodedata.normalize("NFKC", text).casefold()
-                    .replace("_", " ").replace("-", " ").split())
+                    .replace("_", " ").replace("-", " ").replace("\u2010", " ").split())
 
 
 def read_answer(path, expected):
