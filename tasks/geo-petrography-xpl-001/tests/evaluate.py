@@ -9,6 +9,13 @@ from fractions import Fraction
 from pathlib import Path
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def is_valid_number(val) -> bool:
     if isinstance(val, bool) or not isinstance(val, (int, Decimal)):
         return False
@@ -62,7 +69,11 @@ def main() -> int:
         return 0
 
     try:
-        pred = json.loads(pred_path.read_text(encoding="utf-8"), parse_float=Decimal)
+        pred = json.loads(
+            pred_path.read_text(encoding="utf-8"),
+            parse_float=Decimal,
+            object_pairs_hook=unique_object_fields,
+        )
     except Exception as exc:
         fail_result(f"Malformed JSON in {pred_path}: {exc}", reward_path, report_path)
         return 0

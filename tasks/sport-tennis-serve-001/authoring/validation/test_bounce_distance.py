@@ -22,6 +22,40 @@ class TestDistance(unittest.TestCase):
             subprocess.run(["bash", str(TASK / "solution/solve.sh")],
                            env=env, cwd=tmp, check=True)
             oracle = json.loads(answer.read_text(encoding="utf-8"))
+
+            def verify(raw, expected):
+                answer.write_text(raw, encoding="utf-8")
+                run = subprocess.run(["bash", str(TASK / "tests/test.sh")], env=env,
+                                     cwd=tmp, text=True, capture_output=True, timeout=15)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual((logs / "reward.txt").read_text().strip(), str(expected))
+                report = json.loads((logs / "report.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["reward"], expected)
+                return report
+
+            # Construct both orders as text so a dict cannot hide the duplicate.
+            raw = json.dumps(oracle)
+            entries = oracle["serves"]
+            fields = [
+                ("serves", entries),
+                ("serve_1", entries["serve_1"]),
+            ]
+            for key, value in fields:
+                member = f'"{key}": {json.dumps(value)}'
+                self.assertIn(member, raw)
+                escaped = f'"\\u{ord(key[0]):04x}{key[1:]}"'
+                with self.subTest(escaped=key):
+                    verify(raw.replace(json.dumps(key), escaped, 1), 1)
+                aliases = (json.dumps(key), escaped, json.dumps(key + " "),
+                           json.dumps(f"\t{key}\u00a0"))
+                for alias in aliases:
+                    invalid = f"{alias}: null"
+                    for first in (True, False):
+                        with self.subTest(key=key, alias=alias, invalid_first=first):
+                            pair = (invalid, member) if first else (member, invalid)
+                            report = verify(raw.replace(member, ", ".join(pair), 1), 0)
+                            self.assertIn("duplicate", report.get("error", ""))
+
             x, y = map(Decimal, oracle["serves"]["serve_1"])
             a, b = Decimal("38.4"), Decimal("11.2")  # a² + b² = 40²
             oracle["serves"]["serve_1"] = ["X", "Y"]
@@ -41,13 +75,7 @@ class TestDistance(unittest.TestCase):
                 with self.subTest(name=name):
                     # Emit decimal JSON tokens without passing through float.
                     raw = template.replace('"X"', str(px)).replace('"Y"', str(py))
-                    answer.write_text(raw, encoding="utf-8")
-                    run = subprocess.run(["bash", str(TASK / "tests/test.sh")], env=env,
-                                         cwd=tmp, text=True, capture_output=True, timeout=15)
-                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-                    self.assertEqual((logs / "reward.txt").read_text().strip(), str(expected))
-                    report = json.loads((logs / "report.json").read_text(encoding="utf-8"))
-                    self.assertEqual(report["reward"], expected)
+                    report = verify(raw, expected)
                     self.assertEqual(report["details"]["serve_1"].startswith("OK"), bool(expected))
 
 

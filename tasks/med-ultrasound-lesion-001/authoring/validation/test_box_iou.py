@@ -23,6 +23,41 @@ class TestBoxIoU(unittest.TestCase):
             subprocess.run(["bash", str(TASK / "solution/solve.sh")],
                            env=env, cwd=tmp, check=True)
             oracle = json.loads(answer.read_text(encoding="utf-8"))
+
+            def verify(raw, expected):
+                answer.write_text(raw, encoding="utf-8")
+                run = subprocess.run(["bash", str(TASK / "tests/test.sh")], env=env,
+                                     cwd=tmp, text=True, capture_output=True, timeout=15)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual((logs / "reward.txt").read_text().strip(), str(expected))
+                report = json.loads((logs / "report.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["reward"], expected)
+                return report
+
+            # Construct both orders as text so a dict cannot hide the duplicate.
+            raw = json.dumps(oracle)
+            entries = oracle["cases"]
+            fields = [
+                ("cases", entries),
+                ("case_1", entries["case_1"]),
+                ("f05", entries["case_1"]["f05"]),
+            ]
+            for key, value in fields:
+                member = f'"{key}": {json.dumps(value)}'
+                self.assertIn(member, raw)
+                escaped = f'"\\u{ord(key[0]):04x}{key[1:]}"'
+                with self.subTest(escaped=key):
+                    verify(raw.replace(json.dumps(key), escaped, 1), 1)
+                aliases = (json.dumps(key), escaped, json.dumps(key + " "),
+                           json.dumps(f"\t{key}\u00a0"))
+                for alias in aliases:
+                    invalid = f"{alias}: null"
+                    for first in (True, False):
+                        with self.subTest(key=key, alias=alias, invalid_first=first):
+                            pair = (invalid, member) if first else (member, invalid)
+                            report = verify(raw.replace(member, ", ".join(pair), 1), 0)
+                            self.assertIn("duplicate", report.get("error", ""))
+
             first, large = ("case_1", "f05"), ("case_4", "f45")
             x, y, u, v = map(Decimal, oracle["cases"][first[0]][first[1]])
             # A containing box with 1.6 times the width and 1.25 times the
@@ -53,13 +88,7 @@ class TestBoxIoU(unittest.TestCase):
                     pred["cases"][cid][frame] = "BOX"
                     # Emit decimal JSON tokens without passing through float.
                     raw_box = "[" + ", ".join(map(str, box)) + "]"
-                    answer.write_text(json.dumps(pred).replace('"BOX"', raw_box), encoding="utf-8")
-                    run = subprocess.run(["bash", str(TASK / "tests/test.sh")], env=env,
-                                         cwd=tmp, text=True, capture_output=True, timeout=15)
-                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-                    self.assertEqual((logs / "reward.txt").read_text().strip(), str(expected))
-                    report = json.loads((logs / "report.json").read_text(encoding="utf-8"))
-                    self.assertEqual(report["reward"], expected)
+                    report = verify(json.dumps(pred).replace('"BOX"', raw_box), expected)
                     detail = report["details"][f"{cid}:{frame}"]
                     self.assertEqual(detail.startswith("OK"), bool(expected))
 

@@ -6,6 +6,13 @@ from fractions import Fraction
 from pathlib import Path
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def coordinate(value):
     # Bound exponent expansion before converting untrusted decimals to ratios.
     if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)):
@@ -30,7 +37,11 @@ def main():
         Path(args.report).write_text(json.dumps({"reward": 0, "error": "missing answer.json"}, indent=2) + "\n", encoding="utf-8")
         return
     try:
-        pred = json.loads(ans_p.read_text(encoding="utf-8"), parse_float=Decimal)
+        pred = json.loads(
+            ans_p.read_text(encoding="utf-8"),
+            parse_float=Decimal,
+            object_pairs_hook=unique_object_fields,
+        )
         if not isinstance(pred, dict): raise ValueError("root must be object")
     except Exception as e:
         Path(args.reward).write_text("0\n", encoding="utf-8")
