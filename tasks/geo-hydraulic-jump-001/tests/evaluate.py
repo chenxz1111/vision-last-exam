@@ -8,13 +8,6 @@ import numpy as np
 from scipy.stats import kendalltau
 
 
-def unique_object(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("duplicate JSON key")
-    return obj
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True)
@@ -82,6 +75,13 @@ def main():
         "median_rel_err_ratio": round(med_r, 4),
         "per_clip": per_clip,
     }, indent=2))
+
+
+def unique_object(pairs):
+    """Compare decoded names within one object without rewriting unique keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
 
 
 if __name__ == "__main__":
