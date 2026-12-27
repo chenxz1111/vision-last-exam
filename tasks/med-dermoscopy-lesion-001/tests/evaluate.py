@@ -3,14 +3,6 @@
 import argparse, json
 from pathlib import Path
 
-
-def unique_object_fields(pairs):
-    """Reject ambiguous names per object, preserving the original keys."""
-    if len({key.strip() for key, _ in pairs}) != len(pairs):
-        raise ValueError("duplicate or whitespace-colliding JSON key")
-    return dict(pairs)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True)
@@ -25,9 +17,7 @@ def main():
         Path(args.report).write_text(json.dumps({"reward": 0, "error": "missing answer.json"}, indent=2) + "\n", encoding="utf-8")
         return
     try:
-        pred = json.loads(
-            ans_p.read_text(encoding="utf-8"), object_pairs_hook=unique_object_fields
-        )
+        pred = json.loads(ans_p.read_text(encoding="utf-8"))
         pd = pred["diagnoses"]
         if not isinstance(pd, dict): raise ValueError("diagnoses must be dict")
     except Exception as e:

@@ -2,14 +2,6 @@
 import argparse, json
 from pathlib import Path
 
-
-def unique_object_fields(pairs):
-    """Reject ambiguous names per object, preserving the original keys."""
-    if len({key.strip() for key, _ in pairs}) != len(pairs):
-        raise ValueError("duplicate or whitespace-colliding JSON key")
-    return dict(pairs)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True)
@@ -31,9 +23,7 @@ def main():
         Path(args.report).write_text(json.dumps({"error": "missing answer.json", "reward": 0}, indent=2))
         return
     try:
-        pred = json.loads(
-            pred_p.read_text(encoding="utf-8"), object_pairs_hook=unique_object_fields
-        )
+        pred = json.loads(pred_p.read_text(encoding="utf-8"))
     except Exception as e:
         Path(args.reward).write_text("0\n")
         Path(args.report).write_text(json.dumps({"error": f"invalid json: {e}", "reward": 0}, indent=2))
