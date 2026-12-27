@@ -55,6 +55,50 @@ echo "{\\"reward\\":$score}" > "$VLE_LOG_DIR/report.json"
         (d / "tests/gt.json").write_text("{}")
         self.assertNotEqual(original, replay.fingerprint(d))
 
+    def test_strict_probes_preserve_numbers_and_nested_structure(self):
+        raw = b'{"a":[{},{"b":0.10000000000000001}],"n":-0}'
+        probes = {case: answer for case, answer, expected in replay.strict_cases(raw)
+                  if expected == 0}
+        self.assertEqual(len(probes), 10)
+        self.assertEqual(probes["empty-file"], b"")
+        self.assertEqual(probes["nan"], b'{"a":NaN,"n":-0}')
+        self.assertEqual(probes["repeat-inner"],
+                         b'{"a":[{},{"b":0.10000000000000001,"b":0.10000000000000001}],"n":-0}')
+        self.assertEqual(probes["trim-root"],
+                         raw[:-1] + b',"a ":[{},{"b":0.10000000000000001}]}')
+        with self.assertRaises(replay.CheckError):
+            replay.obj(probes["repeat-root"])
+        for value in [b"{}", b"[]", b'{"a":0,"a":1}']:
+            with self.subTest(value=value), self.assertRaises(replay.CheckError):
+                list(replay.strict_cases(value))
+
+    def test_strict_checks_can_use_a_saved_oracle(self):
+        self.answer.write_bytes(b'{"a":1,"b":2}')
+        (self.root / "tasks/demo/solution/solve.sh").unlink()
+        args = ["check", "--common-only", "--strict-json", "--oracle-answer", self.answer]
+        result = self.run_cli(*args, "demo", status=1)["tasks"][0]
+        self.assertEqual(result["oracle_source"], "file")
+        self.assertNotIn("solution_sha256", result)
+        rows = {r["case"]: r for r in result["cases"]}
+        self.assertEqual(len(rows), 13)
+        self.assertEqual(rows["oracle"]["status"], "pass")
+        self.assertEqual(rows["repeat-root"]["status"], "mismatch")
+        self.assertEqual(rows["trim-root"]["status"], "mismatch")
+        self.assertEqual(rows["empty-file"]["answer_sha256"], hashlib.sha256(b"").hexdigest())
+        self.assertIsNone(rows["missing"]["answer_sha256"])
+        for names in [[], ["demo", "other"]]:
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.run_cli(*args, *names)
+
+    def test_strict_checks_report_overriding_reward_as_error(self):
+        verifier = self.root / "tasks/demo/tests/test.sh"
+        with verifier.open("a") as f:
+            f.write('echo "{}" > "$VLE_LOG_DIR/reward.json"\n')
+        data = self.run_cli("check", "--strict-json", "demo", status=2)
+        row = data["tasks"][0]["cases"][0]
+        self.assertEqual(row["status"], "error")
+        self.assertIn("reward.json", row["errors"]["current"])
+
     def test_replay_retains_every_byte(self):
         raw = self.answer.read_bytes()
         self.install(self.base, """printf '{"x":1,"x":2}\\r\\n' | cmp - "$VLE_PRED_FILE" || exit 9

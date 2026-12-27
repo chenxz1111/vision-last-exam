@@ -128,7 +128,7 @@ def attachments(paths):
     return files
 
 
-def grade(task, raw, timeout, assets=None):
+def grade(task, raw, timeout, assets=None, *, strict_json=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         if raw is not None:
@@ -137,6 +137,8 @@ def grade(task, raw, timeout, assets=None):
             for name, data in (assets or {}).items():
                 (root / "workspace" / name).write_bytes(data)
         execute(task, "tests/test.sh", root, timeout)
+        if strict_json and os.path.lexists(root / "logs/reward.json"):
+            raise CheckError("unexpected reward.json can override reward.txt")
         score = binary(read(root / "logs/reward.txt", 64))
         report = obj(read(root / "logs/report.json"), parse_float=Decimal)
         if "reward" in report and (type(report["reward"]) not in (int, Decimal)
@@ -145,27 +147,66 @@ def grade(task, raw, timeout, assets=None):
         return score
 
 
-def reverse_objects(raw):
-    # Preserve numeric tokens such as 0.1000000000000000001 during permutation.
-    class Token(str):
-        pass
+class NumberToken(str):
+    """Keep the exact numeric spelling while editing JSON object members."""
 
+
+def tokens(raw):
+    return json.loads(raw, parse_float=NumberToken, parse_int=NumberToken,
+                      object_pairs_hook=unique, parse_constant=invalid_constant)
+
+
+def encode(tree, *, reverse=False, duplicate=None, suffix=""):
     def emit(value):
-        if isinstance(value, Token):
+        if isinstance(value, NumberToken):
             return str(value)
         if isinstance(value, dict):
-            members = (json.dumps(k) + ":" + emit(v) for k, v in reversed(value.items()))
+            items = reversed(value.items()) if reverse else value.items()
+            members = [json.dumps(k) + ":" + emit(v) for k, v in items]
+            if value is duplicate:
+                # Equal values isolate ambiguous names even in last-wins parsers.
+                key = next(iter(value))
+                members.append(json.dumps(key + suffix) + ":" + emit(value[key]))
             return "{" + ",".join(members) + "}"
         if isinstance(value, list):
             return "[" + ",".join(map(emit, value)) + "]"
         return json.dumps(value, allow_nan=False)
 
-    return emit(json.loads(raw, parse_float=Token, parse_int=Token, object_pairs_hook=unique,
-                           parse_constant=invalid_constant)).encode()
+    return emit(tree).encode()
 
 
-def probes(task, timeout, common_only=False):
-    raw = oracle(task, timeout)
+def reverse_objects(raw):
+    return encode(tokens(raw), reverse=True)
+
+
+def strict_cases(raw):
+    """Sample one root member and one nested object, including inside arrays."""
+    def objects(node):
+        if isinstance(node, dict):
+            if node:
+                yield node
+            node = node.values()
+        elif not isinstance(node, list):
+            return
+        for child in node:
+            yield from objects(child)
+
+    tree = tokens(raw)
+    if not isinstance(tree, dict) or not tree:
+        raise CheckError("strict JSON checks need a nonempty object oracle")
+    yield "empty-file", b"", 0
+    yield "empty-object", b"{}", 0
+    yield "null-root", b"null", 0
+    key = next(iter(tree))
+    for label, token in (("nan", "NaN"), ("pos-inf", "Infinity"), ("neg-inf", "-Infinity")):
+        yield label, encode({**tree, key: NumberToken(token)}), 0
+    for level, target in zip(("root", "inner"), objects(tree)):
+        yield "repeat-" + level, encode(tree, duplicate=target), 0
+        yield "trim-" + level, encode(tree, duplicate=target, suffix=" "), 0
+
+
+def probes(task, timeout, common_only=False, *, strict_json=False, oracle_answer=None):
+    raw = read(oracle_answer) if oracle_answer else oracle(task, timeout)
     answer = obj(raw)
     yield "oracle", raw, 1
     # Permute object members only. The order of list entries may be meaningful.
@@ -173,6 +214,8 @@ def probes(task, timeout, common_only=False):
     yield "missing", None, 0
     yield "array-root", b"[]", 0
     yield "malformed", b'{"bad":', 0
+    if strict_json:
+        yield from strict_cases(raw)
     if not common_only:
         yield from cases(task, answer)
 
@@ -230,8 +273,12 @@ def check_task(name, args):
         assets = {}
         if args.mode == "check":
             source = before or current
-            record["solution_sha256"] = digest(read(source / "solution/solve.sh"))
-            inputs = probes(source, args.timeout, args.common_only)
+            if args.oracle_answer:
+                record["oracle_source"] = "file"
+            else:
+                record["solution_sha256"] = digest(read(source / "solution/solve.sh"))
+            inputs = probes(source, args.timeout, args.common_only, strict_json=args.strict_json,
+                            oracle_answer=args.oracle_answer)
         else:
             raw, info = trial(args.source, args.trajectory, name, args.run, args.model, args.show_steps)
             assets = attachments(args.assets)
@@ -249,7 +296,8 @@ def check_task(name, args):
             record["cases"].append(row)
             for role, directory in targets.items():
                 try:
-                    row[role] = grade(directory, raw, args.timeout, assets)
+                    row[role] = grade(directory, raw, args.timeout, assets,
+                                      strict_json=args.mode == "check" and args.strict_json)
                 except (CheckError, OSError, ValueError, ArithmeticError, RecursionError) as error:
                     row.setdefault("errors", {})[role] = reason(error)
             row["status"] = classify(row)
@@ -334,6 +382,10 @@ def main(argv=None):
     commands = p.add_subparsers(dest="mode", required=True)
     check = commands.add_parser("check", help="generate regression probes from the baseline oracles")
     check.add_argument("--common-only", action="store_true", help="omit task-specific regressions")
+    check.add_argument("--strict-json", action="store_true",
+                       help="also test malformed answers, key collisions and conflicting reward files")
+    check.add_argument("--oracle-answer", type=Path,
+                       help="use a trusted saved oracle answer instead of solve.sh for one task")
     check.add_argument("tasks", nargs="*", help="default: registered v0.1 task IDs")
     replay = commands.add_parser("replay", help="rescore a raw answer file or a trial directory")
     replay.add_argument("task")
@@ -355,6 +407,8 @@ def main(argv=None):
         p.error("output already exists")
     if args.mode == "check":
         names = args.tasks
+        if args.oracle_answer and len(names) != 1:
+            p.error("--oracle-answer requires exactly one explicit task")
         if not names:
             try:
                 registry = obj(read((args.baseline or args.repo) / "registry.json"))

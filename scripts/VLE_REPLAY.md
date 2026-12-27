@@ -29,6 +29,27 @@ The default task list comes from the baseline v0.1 registry, or the current one 
 - Targeted checks in [vle_cases.py](vle_cases.py) cover 18 known tasks. They add 69 cases for precision boundaries, normalization collisions, literal duplicate names, invalid geometry, one-to-one matching and Unicode separators. They encode the intended fixes and will flag affected unpatched releases. Use `check --common-only` to separate baseline checks from pending repair proposals.
 - To extend the suite, yield a task-local unique name, raw answer bytes and expected binary reward in `cases(task, oracle)`. Derive inputs from local task data. Avoid embedding reference answers. Include a failing example and a nearby valid control.
 
+### Strict JSON review
+
+Use this opt-in profile for tasks that require a nonempty JSON object. It adds checks from the verifier guidelines to the five common probes. Keep `--common-only` to skip the older task-specific proposals.
+
+```bash
+python3 scripts/vle_replay.py --repo "$BASE" check --common-only --strict-json TASK_ID
+python3 scripts/vle_replay.py --repo "$CANDIDATE" --baseline "$BASE" check --common-only --strict-json TASK_ID
+```
+
+- Expect zero for an empty file, an empty object, a null root and the first top-level value replaced by each of `NaN`, `Infinity` and `-Infinity`. These test malformed input handling, not every numerical leaf.
+- Repeat the first key at the root and in the first nonempty nested object (including inside arrays). Also append each selected key with one trailing space. Both probes retain the original value and number tokens. Expect rejection even if a permissive parser could recover the correct answer. Inspect the task contract before proposing changes to frozen tasks.
+- A conflicting `reward.json` is a run error in strict mode because Harbor can use it instead of `reward.txt`. As in other modes, a crash or invalid diagnostic report is an error even if the reward file contains zero.
+
+The suite samples keys in oracle order. It does not prove that every field or key order is safe. A mismatch on an older verifier flags a review candidate and does not establish an impact on published scores.
+
+The local solution runner starts with an empty workspace. For a media-dependent oracle, run it in Harbor first, then use the trusted output with one explicit task ID. This skips `solve.sh`, sets `oracle_source` to `file` and tests the supplied answer for full credit. Verify the task and revision yourself. Interpret the malformed probes only when both the original and the reordered answers pass. Verifiers that require the original container or sidecars remain outside this check.
+
+```bash
+python3 scripts/vle_replay.py check --common-only --strict-json --oracle-answer "$TRIAL/artifacts/answer.json" TASK_ID
+```
+
 ## Regrade archived submissions
 
 ```bash
