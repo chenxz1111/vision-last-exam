@@ -135,6 +135,9 @@ class QueueWorkflowTests(unittest.TestCase):
             meta_dir.mkdir()
             ctx_target = (meta_dir / "context.json") if use_isolated_meta_dir else (root / "context.json")
             ctx_target.write_text(json.dumps({"pr_number": 42, "review_state": review_state}))
+            pr_meta_dir = root / "isolated_pr_meta"
+            pr_meta_dir.mkdir()
+            (pr_meta_dir / "context.json").write_text(json.dumps({"pr_number": 42, "action": pr_action}))
             fixture = {
                 "labels": LABELS,
                 "pr": {
@@ -165,13 +168,15 @@ class QueueWorkflowTests(unittest.TestCase):
                 "WF_NAME": "Review Event Bridge" if event == "review_bridge" else "ci",
                 "WF_PRS_JSON": json.dumps([{"number": p} for p in associated]), "TARGET_PR": "42",
                 "WF_HEAD_REPO": "fork/vle", "WF_HEAD_REF": "task", "WF_PATH": wf_path,
-                "PR_ACTION": pr_action, "REVIEW_META_DIR": str(meta_dir),
+                "REVIEW_META_DIR": str(meta_dir), "PR_META_DIR": str(pr_meta_dir),
                 # The original workflow consumes these claims without verifying the run.
                 "WF_CONCLUSION": str(runs[0].get("conclusion", "success") or "") if runs else "success",
                 "WF_RUN_URL": "https://example.invalid/stale",
             }
             if event == "review_bridge":
                 env.update(EVENT_NAME="workflow_run", WF_EVENT="pull_request_review", WF_PATH=".github/workflows/review-trigger.yml")
+            elif event == "pr_bridge":
+                env.update(EVENT_NAME="workflow_run", WF_NAME="PR Event Bridge", WF_EVENT="pull_request", WF_PATH=".github/workflows/pr-sync-trigger.yml")
             proc = subprocess.run(["bash", "-c", script], cwd=root, env=env,
                                   capture_output=True, text=True, timeout=10)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -266,7 +271,7 @@ class QueueWorkflowTests(unittest.TestCase):
                                        review_state="changes_requested"), "waiting-on-author", card_optional=True)
 
     def test_sync_on_push_clears_previous_ready_label(self):
-        edits, _ = self.assert_state(self.execute(event="pull_request_target", queue=["ready-to-merge"],
+        edits, _ = self.assert_state(self.execute(event="pr_bridge", queue=["ready-to-merge"],
                                                   runs=[ci(sha=OLD_HEAD)], reviews=[review(sha=OLD_HEAD)]), None)
         self.assertTrue(any("--remove-label" in e and "ready-to-merge" in e for e in edits))
 
@@ -318,7 +323,7 @@ class QueueWorkflowTests(unittest.TestCase):
 
     def test_converted_to_draft_clears_stale_queue_labels(self):
         m = self.execute(
-            event="pull_request_target",
+            event="pr_bridge",
             pr_action="converted_to_draft",
             draft=True,
             queue=["ready-to-merge"],
@@ -392,7 +397,7 @@ class QueueWorkflowTests(unittest.TestCase):
 
         # New push resets approvals -> unassigns YihDu
         m2 = self.execute(
-            event="pull_request_target",
+            event="pr_bridge",
             reviewers_toml=toml_m,
             queue=["ready-to-merge"],
             assignees=("YihDu",),
@@ -401,6 +406,37 @@ class QueueWorkflowTests(unittest.TestCase):
         )
         edits2, _ = self.assert_state(m2, None)
         self.assertTrue(any("--remove-assignee" in e and "YihDu" in e for e in edits2))
+
+    def test_design_todo_label_skips_reviewer_routing_and_clears_stale_queue(self):
+        toml_m = 'reviewers_per_pr = 2\nrequired_approvals = 2\nauto_assign_categories = ["task-fix", "new-task"]\ndefault = ["rev1", "rev2"]\nmerge_maintainers = ["YihDu"]\n'
+        reg = {"releases": {"v0.1": {"tasks": {TASK: {"git_tree": "1234567"}}}}}
+        m = self.execute(
+            event="workflow_run",
+            initial_labels=("design-todo", "task-fix"),
+            queue=["waiting-on-reviewer"],
+            assignees=("tongxuluo", "bijiaxihh", "YihDu"),
+            registry_obj=reg,
+            reviewers_toml=toml_m,
+            runs=[ci()],
+        )
+        edits = [x["args"] for x in m if x["args"][:2] == ["pr", "edit"]]
+        self.assertTrue(any("--remove-label" in e and "waiting-on-reviewer" in e for e in edits))
+        self.assertTrue(any("--remove-assignee" in e and "YihDu" in e for e in edits))
+        self.assertFalse(any("--remove-assignee" in e and "tongxuluo" in e for e in edits))
+        self.assertFalse(any("--remove-assignee" in e and "bijiaxihh" in e for e in edits))
+        api_writes = [x["args"] for x in m if x["args"][0] == "api" and "requested_reviewers" in x["args"][1]]
+        self.assertEqual(api_writes, [])
+
+    def test_sticky_card_shows_merge_target_for_task_fix_and_new_task(self):
+        m_new = self.execute(event="workflow_run", runs=[ci()])
+        _, card_new = self.assert_state(m_new, "waiting-on-reviewer", assigned=True)
+        self.assertIn("| **Merge Target** | `v0.2`", card_new)
+        self.assertIn("docs/TASK_DESIGN.md", card_new)
+
+        reg = {"releases": {"v0.1": {"tasks": {TASK: {"git_tree": "1234567"}}}}}
+        m_fix = self.execute(event="workflow_run", initial_labels=(), registry_obj=reg, runs=[ci()])
+        _, card_fix = self.assert_state(m_fix, "waiting-on-reviewer", assigned=True)
+        self.assertIn("| **Merge Target** | `main`", card_fix)
 
 
 if __name__ == "__main__":
