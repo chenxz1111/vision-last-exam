@@ -231,3 +231,51 @@ when their dependencies are unavailable.
 For interventions with a second reference and known passing answers,
 see [matched media and reference checks](VLE_PAIRS.md). This optional
 workflow cross-grades both submissions against both references.
+
+## Optional AAC packet-size control
+
+Can an author recover the substitution labels from packet sizes on **new**
+recordings? Run this separately from solver preparation and native grading.
+The checker reads trusted local files with ffprobe and prints only aggregate
+agreement counts and digests. It never stages labels in a solver workspace.
+
+Use Python 3.11+ and ffprobe as above. For example, create a public profile
+and a private manifest outside the repository. The following four windows
+and labels are illustrative. Replace both with your own observations.
+
+```json
+{"rule":"speech","balanced":true,"windows_48k":[[0,48000],[48000,96000],[96000,144000],[144000,192000]]}
+```
+
+```json
+[{"file":"session.mp4","labels":[0,1,0,1]}]
+```
+
+```sh
+python3 -B scripts/vle_packets.py profile.json
+python3 -B scripts/vle_packets.py profile.json private/manifest.json
+```
+
+The first command validates and hashes the profile without loading any media.
+Record it, the checker revision, ffprobe version and the session split before
+looking at outcomes. Use ordered disjoint half-open windows in 48,000 ticks
+per second on the file timeline. Packet start PTS is converted exactly from
+the stream time base. Check alignment, edit lists and title cards separately.
+Each group needs one local MP4 or M4A with exactly one AAC stream, a path
+relative to the manifest directory and one binary label per window
+(1 = substituted). ffprobe may read media payloads. Only PTS and size enter
+the decision rule.
+
+- For `speech`, require balanced labels and mark the higher half of per-window
+  maxima. For `foley`, set `balanced` to false. Sort per-window means, split
+  into two nonempty groups minimizing within-group squared error and mark the
+  higher group. No class-count constraint applies to Foley.
+- Missing windows, tied statistics and tied optima yield a group abstention
+  and zero correct items. `exact` counts entirely correct groups. Also report
+  the reversed rule, constant packet sizes and removal of the packet table.
+  Invalid input or probe failure exits 2 without partial results.
+- Keep remuxes, alternate encodes and repeated sessions in separate paired
+  runs. Duplicate size and relative PTS sequences within a run are rejected.
+  Other source overlap requires manual review. Keep the files and manifest
+  private. Agreement on these controls does not establish native task credit,
+  label errors or a model's strategy.
