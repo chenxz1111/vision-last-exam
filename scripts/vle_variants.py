@@ -72,23 +72,31 @@ def render(task, paths, workspace, manifest):
         raise Inapplicable("no video stream to shuffle")
     if endpoint and not video and len(images) < 2:
         raise Inapplicable("fewer than two stills and no video")
-    if variant in ("lowres", "sparse", "roundtrip") and not (images or video):
+    if variant in ("lowres", "sparse", "roundtrip", "audio_only") and not (images or video):
         raise Inapplicable("no visual inputs")
+    has_audio = bool(task["counts"].get("audio"))
+    has_visual = bool(images)
     changed = False
     for info in task["assets"]:
         name, kind = info["name"], info["type"]
         src, dst = paths[name], workspace / name
         edit = {"name": name, "source_sha256": info["sha256"], "operation": "copy"}
         manifest["edits"].append(edit)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if kind == "audio" and (endpoint or variant == "mute"):
+        if kind == "audio" and variant in ("audio_only", "mute"):
+            require_single(read_streams(src, "wav", count=True), "audio")
+        if kind == "image" and variant == "audio_only":
+            edit["operation"] = "omit"
+        elif kind == "audio" and (endpoint or variant == "mute"):
             edit["operation"] = "omit"
         elif kind == "image" and endpoint and not video and name != images[0 if variant == "first" else -1]:
             edit["operation"] = "omit"
         elif kind == "video" and variant != "original":
             movie(src, dst, manifest, edit)
+            has_audio |= bool(edit.get("audio_out"))
+            has_visual |= edit["operation"] != "omit"
         elif kind == "image" and variant in ("lowres", "sparse", "roundtrip"):
             from PIL import Image
+            dst.parent.mkdir(parents=True, exist_ok=True)
             with Image.open(src) as img:
                 if img.mode not in ("RGB", "L", "P", "RGBA", "LA") or img.getexif().get(274, 1) != 1:
                     raise AuditError(f"unsupported image depth or orientation on {name}")
@@ -99,10 +107,15 @@ def render(task, paths, workspace, manifest):
                 pixels(frame, variant, manifest["factor"]).save(dst, quality=95)
             edit.update(operation=variant, pillow=Image.__version__)
         else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
         if edit["operation"] == "copy" and checksum(dst) != info["sha256"]:
             raise AuditError(f"copy differs from inventoried file: {name}")
         changed |= edit["operation"] != "copy"
+    if variant == "mute" and not has_visual:
+        raise Inapplicable("no visual inputs")
+    if variant == "audio_only" and not has_audio:
+        raise Inapplicable("no audio inputs")
     if variant != "original" and not changed:
         raise Inapplicable("no applicable stream for this operation")
 
@@ -131,10 +144,29 @@ def binary(name):
     return binary_path
 
 
-def probe(path):
+def read_streams(path, fmt="mov", *, count=False):
     command = [binary("ffprobe"), "-v", "error", "-show_streams", "-of", "json",
-               "-protocol_whitelist", "file", "-f", "mov", path]
+               "-protocol_whitelist", "file", "-f", fmt, path]
+    if count:
+        command.insert(1, "-count_packets")
     streams = json.loads(subprocess.check_output(command, timeout=60))["streams"]
+    if count and any(int(s.get("nb_read_packets", 0)) < 1 for s in streams
+                     if s["codec_type"] in ("audio", "video")):
+        raise AuditError("empty media track")
+    return streams
+
+
+def require_single(streams, kind):
+    if len(streams) != 1 or streams[0]["codec_type"] != kind:
+        raise AuditError(f"expected exactly one {kind} stream and no other streams")
+    return streams[0]
+
+
+def probe(path):
+    return video_info(read_streams(path))
+
+
+def video_info(streams):
     video = [s for s in streams if s["codec_type"] == "video"]
     if len(video) != 1:
         raise AuditError("expected one video stream")
@@ -171,7 +203,22 @@ def check_timing(src, stream, rate):
 
 def movie(src, dst, m, edit):
     variant = m["variant"]
-    stream, audio = probe(src)
+    split = variant in ("audio_only", "mute")
+    tracks = read_streams(src, count=split)
+    if split and not any(s["codec_type"] == "video" for s in tracks):
+        require_single(tracks, "audio")
+        if variant == "mute":
+            edit.update(operation="omit", audio_in=1, audio_out=0)
+            return
+        edit.update(audio_in=1, audio_out=1)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        return
+    stream, audio = video_info(tracks)
+    if variant == "audio_only" and not audio:
+        edit.update(operation="omit", audio_in=0)
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
     if variant == "mute" and not audio:
         shutil.copyfile(src, dst)
         return
@@ -179,14 +226,28 @@ def movie(src, dst, m, edit):
     edit.update(operation=variant, audio_in=audio, source_rotation=stream["display_rotation"],
                 display_size=display_size(stream), ffmpeg=subprocess.check_output(
         [ff, "-version"], timeout=10, text=True).splitlines()[0])
-    if variant == "mute":
-        subprocess.run([ff, "-v", "error", "-nostdin", "-protocol_whitelist", "file",
-                        "-f", "mov", "-i", src, "-map", "0:v:0",
-                        "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "copy", dst],
+    if split:
+        selected = stream
+        if variant == "audio_only":
+            selected = require_single([s for s in tracks if s["codec_type"] == "audio"], "audio")
+        kind = selected["codec_type"]
+        timescale = str(Fraction(selected["time_base"]).denominator)
+        subprocess.run([ff, "-v", "error", "-nostdin", "-copyts", "-protocol_whitelist", "file",
+                        "-f", "mov", "-i", src, "-map", f"0:{kind[0]}:0", "-c", "copy",
+                        "-map_metadata", "-1", "-map_chapters", "-1", "-avoid_negative_ts",
+                        "disabled", "-movie_timescale", timescale, "-movflags", "+faststart", dst],
                        timeout=600, check=True)
+        output = require_single(read_streams(dst, count=True), kind)
+        if any(output[k] != selected[k] for k in ("codec_name", "nb_read_packets")):
+            raise AuditError("stream copy changed codec or packet count")
+        edit["packets"] = int(output["nb_read_packets"])
+        if kind == "audio":
+            edit["audio_out"] = 1
+            return
+        result, audio_out = video_info([output])
     else:
         transcode(src, dst, m, edit, stream, audio, ff)
-    result, audio_out = probe(dst)
+        result, audio_out = probe(dst)
     expected_audio = 0 if variant in ("first", "last", "mute") else audio
     expected_rotation = stream["display_rotation"] if variant == "mute" else 0
     if (audio_out != expected_audio or display_size(result) != display_size(stream)

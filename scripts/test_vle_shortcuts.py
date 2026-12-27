@@ -10,11 +10,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import wave
 from unittest.mock import patch
 
 from vle_inputs import AuditError, VARIANTS, checksum, describe, files_under, task_names
-from vle_shortcuts import grade, main
-from vle_variants import binary, check_timing, display_size, pixels, probe, shuffled
+from vle_shortcuts import grade, main, modality_summary
+from vle_variants import binary, check_timing, display_size, pixels, probe, require_single, shuffled
 
 try:
     from PIL import Image
@@ -71,6 +72,61 @@ echo "{\\"reward\\":$score}" > "$VLE_LOG_DIR/report.json"
 
     def case(self, variant):
         return self.run_dir / NAME / variant
+
+    def test_all_modality_profiles_are_disjoint_and_order_independent(self):
+        rows = []
+        for i in range(8):
+            for variant, bit in zip(("original", "audio_only", "mute"), format(i, "03b")):
+                rows.append(dict(task=str(i), variant=variant, reward=int(bit), status="graded"))
+        rows.append(dict(task="0", variant="prompt", reward=1, status="graded"))
+        result = modality_summary(rows)
+        self.assertEqual(result, modality_summary(reversed(rows)))
+        self.assertEqual(result["complete"], 8)
+        self.assertEqual(result["incomplete"], {})
+        self.assertEqual(result["profiles"], {format(i, "03b"): 1 for i in range(8)})
+        self.assertEqual(result["passing_original"], 4)
+        self.assertEqual(result["retained_on_either"], 3)
+        self.assertEqual(result["retained_on_both"], 1)
+        self.assertEqual(result["reduced_only"], 3)
+
+    def test_partial_triples_cannot_convert_to_zeroes(self):
+        rows = [
+            dict(task="a", variant="original", status="graded", reward=1),
+            dict(task="a", variant="mute", status="missing", reward=None),
+            dict(task="b", variant="audio_only", status="not_applicable", reward=None),
+            dict(task="b", variant="original", status="error", reward=None),
+        ]
+        result = modality_summary(rows)
+        self.assertEqual(result["complete"], 0)
+        self.assertEqual(result["passing_original"], 0)
+        self.assertEqual(result["incomplete"], {
+            "a": {"audio_only": "not_requested", "mute": "missing"},
+            "b": {"original": "error", "audio_only": "not_applicable", "mute": "not_requested"},
+        })
+        self.assertEqual(sum(result["profiles"].values()), 0)
+        for bad in [rows[0], dict(rows[1], variant="audio_only", reward=0)]:
+            with self.assertRaises(AuditError):
+                modality_summary(rows + [bad])
+        for reward in (None, 2, True, "1", 0.0):
+            with self.assertRaises(AuditError):
+                modality_summary([dict(rows[0], reward=reward)])
+
+    def test_three_way_scoring_keeps_pairwise_results(self):
+        self.answer("original", GOOD)
+        self.answer("audio_only", GOOD)
+        self.assertEqual(self.score("--variant", "original", "--variant", "audio_only",
+                                    "--variant", "mute"), 0)
+        scores = json.loads(self.results_path.read_text())
+        self.assertEqual(scores["modality_comparison"]["complete"], 0)
+        self.assertEqual(scores["modality_comparison"]["incomplete"][NAME], {"mute": "missing"})
+        self.assertEqual(scores["by_variant"]["audio_only"]["paired_hits"], 1)
+        self.answer("mute", b"{}")
+        complete = self.root / "all"
+        self.assertEqual(self.cli("score", complete, "--answers", str(self.answers)), 0)
+        result = json.loads((complete / "scores.json").read_text())["modality_comparison"]
+        self.assertEqual(result["profiles"]["110"], 1)
+        self.assertEqual(result["retained_on_either"], 1)
+        self.assertEqual(result["retained_on_both"], 0)
 
     def test_scan_without_decoding(self):
         (self.media / "x.mp4").write_bytes(b"placeholder")
@@ -195,8 +251,19 @@ echo "{\\"reward\\":$score}" > "$VLE_LOG_DIR/report.json"
             row = json.loads((dest / "scores.json").read_text())["results"][0]
             self.assertEqual((row["prompt_evidence"], row["reward"]), ("inspect_answer", 0))
 
+    def wav(self, path, samples=800):
+        try:
+            binary("ffprobe")
+        except AuditError:
+            self.skipTest("requires ffprobe")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(path), "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", "NONE"))
+            f.writeframes(b"\x01\x00" * samples)
+
     def test_stills_and_external_audio(self):
-        for name in ("a.jpg", "b.jpg", "hints.csv", "voice.wav"):
+        self.wav(self.media / "voice.wav")
+        for name in ("a.jpg", "b.jpg", "hints.csv"):
             (self.media / name).write_text("test")
         self.assertEqual(self.prepare("first", "last", "mute", "shuffle"), 0)
         for variant, expected in [("first", ["a.jpg"]), ("last", ["b.jpg"]), ("mute", ["a.jpg", "b.jpg"])]:
@@ -205,6 +272,101 @@ echo "{\\"reward\\":$score}" > "$VLE_LOG_DIR/report.json"
         self.assertFalse((self.case("shuffle") / "input").exists())
         self.assertEqual(json.loads((self.case("shuffle") / "manifest.json").read_text())["status"],
                          "not_applicable")
+
+    def test_audio_only_requires_both_modalities(self):
+        for name in ("image.jpg", "audio.wav"):
+            (self.media / name).write_bytes(b"x")
+            dest = self.root / name
+            self.assertEqual(self.prepare("audio_only", dest=dest), 0)
+            case = dest / NAME / "audio_only"
+            self.assertEqual(json.loads((case / "manifest.json").read_text())["status"], "not_applicable")
+            self.assertFalse((case / "input").exists())
+            (self.media / name).unlink()
+
+    def test_reject_ambiguous_streams(self):
+        audio, video = {"codec_type": "audio"}, {"codec_type": "video"}
+        for tracks in ([], [video], [audio, audio], [audio, video], [audio, {"codec_type": "data"}]):
+            with self.assertRaises(AuditError):
+                require_single(tracks, "audio")
+
+    def test_audio_only_and_mute_preserve_packets(self):
+        try:
+            ff, fp = binary("ffmpeg"), binary("ffprobe")
+        except (ImportError, AuditError):
+            self.skipTest("requires FFmpeg and ffprobe")
+        (self.media / "clips").mkdir()
+        sample = self.media / "clips/av.mp4"
+        subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=24:d=1",
+                        "-f", "lavfi", "-i", "sine=r=48000:d=1", "-c:v", "libx264rgb", "-c:a", "aac",
+                        "-output_ts_offset", "2", "-movie_timescale", "48000", sample], check=True)
+        subprocess.run([ff, "-v", "error", "-i", sample, "-an", "-c:v", "copy",
+                        self.media / "silent.mp4", "-vn", self.media / "voice.wav"], check=True)
+        (self.media / "still.jpg").write_bytes(b"x")
+        (self.media / "notes.csv").write_bytes(b"test")
+        self.assertEqual(self.prepare("audio_only", "mute"), 0)
+
+        def packets(path, *selection):
+            data = json.loads(subprocess.check_output([
+                fp, "-v", "error", *selection, "-show_data_hash", "sha256", "-show_entries",
+                "stream=codec_type,codec_name,time_base,extradata_hash:packet=pts,dts,duration,data_hash",
+                "-of", "json", path]))
+            self.assertGreater(data["packets"][0]["pts"], 0)
+            self.assertTrue(data["packets"][0]["data_hash"])
+            return data["streams"], data["packets"]
+
+        for variant, track, kept in (("audio_only", "a", {"voice.wav"}),
+                                     ("mute", "v", {"still.jpg", "silent.mp4"})):
+            workspace = self.case(variant) / "input/workspace"
+            self.assertEqual(set(files_under(workspace)), kept | {"clips/av.mp4", "notes.csv"})
+            for name in kept | {"notes.csv"}:
+                self.assertEqual(checksum(workspace / name), checksum(self.media / name))
+            self.assertEqual(packets(sample, "-select_streams", track), packets(workspace / "clips/av.mp4"))
+
+        sample.unlink()
+        self.assertEqual(self.prepare("audio_only", dest=self.root / "sidecar"), 0)
+        sidecar = self.root / "sidecar" / NAME / "audio_only/input/workspace"
+        self.assertEqual(set(files_under(sidecar)), {"voice.wav", "notes.csv"})
+        (self.media / "voice.wav").unlink()
+        self.assertEqual(self.prepare("audio_only", dest=self.root / "silent"), 0)
+        manifest = self.root / "silent" / NAME / "audio_only/manifest.json"
+        self.assertEqual(json.loads(manifest.read_text())["status"], "not_applicable")
+        (self.media / "silent.mp4").unlink()
+        (self.media / "still.jpg").unlink()
+        sample.write_bytes((self.case("audio_only") / "input/workspace/clips/av.mp4").read_bytes())
+        self.assertEqual(self.prepare("audio_only", "mute", dest=self.root / "audio"), 0)
+        for name in ("audio_only", "mute"):
+            manifest = self.root / "audio" / NAME / name / "manifest.json"
+            self.assertEqual(json.loads(manifest.read_text())["status"], "not_applicable")
+        (self.media / "still.jpg").write_bytes(b"x")
+        self.assertEqual(self.prepare("audio_only", "mute", dest=self.root / "mixed"), 0)
+        for name, keep in (("mute", "still.jpg"), ("audio_only", "clips/av.mp4")):
+            workspace = self.root / "mixed" / NAME / name / "input/workspace"
+            self.assertEqual(set(files_under(workspace)), {keep, "notes.csv"})
+            self.assertEqual((workspace / "clips").is_dir(), name == "audio_only")
+
+    def test_header_only_audio_is_not_a_ready_input(self):
+        self.wav(self.media / "sound.wav", samples=0)
+        (self.media / "image.jpg").write_bytes(b"x")
+        self.assertEqual(self.prepare("audio_only", "mute"), 2)
+        for side in ("audio_only", "mute"):
+            self.assertFalse((self.case(side) / "input").exists())
+
+    def test_omitted_paths_leave_no_visible_directories(self):
+        self.wav(self.media / "a/b/sound.wav")
+        (self.media / "v").mkdir()
+        (self.media / "v/image.jpg").write_bytes(b"x")
+        self.assertEqual(self.prepare("original", "audio_only", "mute"), 0)
+        for side, expected in (("audio_only", {"a"}), ("mute", {"v"})):
+            workspace = self.case(side) / "input/workspace"
+            self.assertEqual({p.name for p in workspace.iterdir()}, expected)
+        for variant in ("original", "audio_only", "mute"):
+            self.answer(variant, GOOD)
+        (self.case("audio_only") / "input/workspace/a/b/hint").mkdir()
+        (self.case("mute") / "input/hint").mkdir()
+        self.assertEqual(self.score("--run-dir", str(self.run_dir)), 2)
+        result = json.loads(self.results_path.read_text())
+        self.assertEqual(result["statuses"], {"graded": 1, "error": 2})
+        self.assertEqual(result["modality_comparison"]["complete"], 0)
 
     @patch.dict("os.environ", {"VLE_TRIAL_SECRET": "not-visible-to-the-verifier"})
     def test_byte_exact_score_with_missing_and_inapplicable(self):

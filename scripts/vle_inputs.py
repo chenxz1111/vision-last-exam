@@ -13,7 +13,8 @@ from collections import Counter
 
 TYPES = {".mp4": "video", ".jpg": "image", ".jpeg": "image", ".png": "image",
          ".wav": "audio", ".json": "data", ".csv": "data"}
-VARIANTS = ("original", "prompt", "first", "last", "lowres", "sparse", "mute", "shuffle", "roundtrip")
+VARIANTS = ("original", "prompt", "first", "last", "lowres", "sparse", "mute",
+            "audio_only", "shuffle", "roundtrip")
 
 
 class AuditError(Exception):

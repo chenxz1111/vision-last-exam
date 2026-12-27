@@ -53,6 +53,39 @@ python3 -m json.tool "$run/graded/scores.json"
 Running this before recording answers is a dry run. All applicable entries
 will be `missing`. Pick a new output directory to score the real submissions.
 
+## Does either modality suffice?
+
+Use the same English prompt and three fresh workspaces. For the matching tasks,
+the two media types may be supplied in separate files. Keep the filenames and
+drop just the unavailable side. Embedded audio stays in an audio-only MP4 so
+the original path still works with FFmpeg.
+
+```sh
+run=$(mktemp -d)
+python3 -B scripts/vle_shortcuts.py prepare --repo . --out "$run/inputs" \
+    --task art-av-tapdance-sync-001 --task geo-tile-hollow-001 \
+    --variant original --variant audio_only --variant mute
+mkdir "$run/answers"
+# Save independent submissions in TASK/VARIANT/answer.json, as above.
+python3 -B scripts/vle_shortcuts.py score --repo . --out "$run/graded" \
+    --answers "$run/answers" --run-dir "$run/inputs"
+```
+
+When scoring `audio_only`, `scores.json` includes `modality_comparison`.
+Each key in `profiles` gives three binary scores in order
+`original`, `audio_only`, `mute`. For example, `101` means that the original
+and muted input passed but the audio-only submission did not. A task without
+three grades appears under `incomplete`, with a reason for each gap.
+The separate `by_variant` comparisons still include valid pairs.
+
+Use `passing_original` as the denominator for `retained_on_either` and
+`retained_on_both`. If it is zero, retention is undefined. `reduced_only`
+counts tasks that passed a reduced condition after scoring zero on the
+original. Do not pool different solvers or repeats in one answers tree.
+Run a separate `prompt` control for plausible guesses or
+answer-bearing examples. Use [paired reference checks](VLE_PAIRS.md)
+when changing which answer is correct.
+
 ## Blind prompt-only check
 
 For the [non-visual baseline](../docs/TASK_DESIGN.md#41-zero-leakage--non-visual-shortcut-prevention),
@@ -104,11 +137,22 @@ also retain auxiliary CSV and JSON files.
 | `original` | All public assets, copied byte for byte. |
 | `prompt` | An empty workspace. |
 | `first`, `last` | One silent frame per video at the original filename, plus any still references. On still-only tasks, only the lexicographically first or last image. |
-| `mute` | Remove standalone WAVs and remux video without audio, copying compressed video packets. |
+| `audio_only` | Omit stills and silent videos, keep standalone WAVs and copy the audio track of each audiovisual MP4. |
+| `mute` | Remove standalone audio (WAV or audio-only MP4) and remux video without audio, copying compressed video packets. |
 | `lowres` | Downsample with a box filter, then use nearest neighbors to restore the original dimensions. |
 | `sparse` | Keep only the top left pixel of each square block and repeat it across the block, including partial edges. |
 | `shuffle` | Reorder frames within each block, keeping blocks and audio in their original order. Still references stay unchanged. |
 | `roundtrip` | Pass images and videos through the re-encoding path without reducing spatial or temporal evidence. |
+
+Both conditions need a visual and an audio source. They check standalone WAVs
+with ffprobe before retaining or removing them. Omitted assets leave no
+empty subdirectories. Scoring with a manifest rejects extra directories.
+The `audio_only` transform
+requires a single audio track per audio-bearing file. Both remuxes check
+codec and packet count and request timestamp preservation. Check packet
+timing, decoded samples and metadata before attributing a difference to
+missing evidence. A final packet duration may change even when all decoded
+samples are identical.
 
 The spatial factor (`--factor`) and temporal block size (`--shuffle-block`)
 each default to 8 and range from 2 to 64. Video processing buffers at most

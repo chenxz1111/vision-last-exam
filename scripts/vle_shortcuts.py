@@ -153,10 +153,13 @@ def check_manifest(root, task, variant, fingerprint, entry):
     workspace = base / "input/workspace"
     if not workspace.is_dir():
         raise AuditError("workspace missing")
-    if variant == "prompt":
-        names = {p.name for p in workspace.parent.iterdir()}
-        if names != {"instruction.md", "workspace"} or any(workspace.iterdir()):
-            raise AuditError("unexpected prompt input")
+    if {p.name for p in workspace.parent.iterdir()} != {"instruction.md", "workspace"}:
+        raise AuditError("unexpected input entry")
+    if variant == "prompt" and any(workspace.iterdir()):
+        raise AuditError("unexpected prompt input")
+    # Empty subdirectories have no file digest but their names are solver-visible.
+    if any(p.is_dir() and not any(p.iterdir()) for p in workspace.rglob("*")):
+        raise AuditError("unexpected empty input directory")
     return entry["manifest_sha256"]
 
 
@@ -206,6 +209,47 @@ def by_variant(results):
             item.update(paired=len(pairs), paired_hits=sum(r["reward"] for r in pairs))
         summary[variant] = item
     return summary
+
+
+def modality_summary(rows):
+    """Count only complete, fixed-reference triples within one score invocation."""
+    order = ("original", "audio_only", "mute")
+    groups = {}
+    for row in rows:
+        variant = row["variant"]
+        if variant not in order:
+            continue
+        group = groups.setdefault(row["task"], {})
+        if variant in group:
+            raise AuditError("duplicate task and variant in score batch")
+        reward = row["reward"]
+        if row["status"] == "graded":
+            if type(reward) is not int or reward not in (0, 1):
+                raise AuditError("nonbinary modality score")
+        elif row["status"] not in ("missing", "not_applicable", "error") or reward is not None:
+            raise AuditError("invalid ungraded modality score")
+        group[variant] = row
+
+    # Rows outside a requested three-way comparison still count in by_variant.
+    profiles = {format(i, "03b"): 0 for i in range(8)}
+    incomplete = {}
+    for name, group in sorted(groups.items()):
+        missing = {v: group[v]["status"] if v in group else "not_requested"
+                   for v in order if v not in group or group[v]["status"] != "graded"}
+        if missing:
+            incomplete[name] = missing
+            continue
+        profiles["".join(str(group[v]["reward"]) for v in order)] += 1
+
+    return {
+        "order": list(order), "complete": sum(profiles.values()),
+        "incomplete": incomplete, "profiles": profiles,
+        "passing_original": sum(n for key, n in profiles.items() if key[0] == "1"),
+        "retained_on_either": profiles["110"] + profiles["101"] + profiles["111"],
+        "retained_on_both": profiles["111"],
+        "reduced_only": profiles["010"] + profiles["001"] + profiles["011"],
+    }
+
 
 
 def compare(rows):
@@ -277,6 +321,8 @@ def score(args, names, plan):
               "evidence": "unverified_archive", "statuses": dict(counts),
               "comparisons": dict(Counter(r["comparison"] for r in results if "comparison" in r)),
               "by_variant": by_variant(results), "results": results}
+    if any(r["variant"] == "audio_only" for r in results):
+        report["modality_comparison"] = modality_summary(results)
     write_json(args.out / "scores.json", report)
     print(json.dumps(report["statuses"]))
     return 2 if counts["error"] else 0
