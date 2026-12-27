@@ -181,3 +181,9 @@ python3 -B -m unittest discover -s scripts -p 'test_vle_shortcuts.py' -v
 
 These tests need no benchmark media or model credentials. Media tests skip
 when their dependencies are unavailable.
+
+## Matched observations
+
+For interventions with a second reference and known passing answers,
+see [matched media and reference checks](VLE_PAIRS.md). This optional
+workflow cross-grades both submissions against both references.
