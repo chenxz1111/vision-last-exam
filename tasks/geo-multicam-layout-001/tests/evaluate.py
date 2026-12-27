@@ -16,13 +16,10 @@ def write_outputs(reward_path: Path, report_path: Path, reward: int, report: dic
 
 
 def unique_object_fields(pairs: list[tuple[str, object]]) -> dict:
-    """Reject duplicate literal JSON fields before the decoder drops them."""
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON object key: {key!r}")
-        result[key] = value
-    return result
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
 
 
 def main() -> int:

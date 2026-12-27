@@ -20,6 +20,13 @@ def write_outputs(reward_path: Path, report_path: Path, reward: float, report: d
     print(json.dumps(report))
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True)
@@ -37,7 +44,9 @@ def main():
         write_outputs(Path(args.reward), Path(args.report), 0.0, {"reward": 0, "reason": "answer.json missing"})
         return
     try:
-        ans = json.loads(pred_path.read_text(encoding="utf-8"))
+        ans = json.loads(
+            pred_path.read_text(encoding="utf-8"), object_pairs_hook=unique_object_fields
+        )
     except Exception as exc:
         write_outputs(Path(args.reward), Path(args.report), 0.0, {"reward": 0, "reason": f"invalid json: {exc}"})
         return

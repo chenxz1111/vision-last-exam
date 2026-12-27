@@ -18,6 +18,13 @@ def is_valid_grid(grid) -> bool:
     return True
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gt", required=True, type=Path)
@@ -47,7 +54,9 @@ def main() -> int:
         report["error"] = f"prediction file not found: {args.pred}"
     else:
         try:
-            pred_data = json.loads(args.pred.read_text(encoding="utf-8"))
+            pred_data = json.loads(
+                args.pred.read_text(encoding="utf-8"), object_pairs_hook=unique_object_fields
+            )
         except Exception as e:
             pred_data = None
             report["error"] = f"invalid JSON: {e}"

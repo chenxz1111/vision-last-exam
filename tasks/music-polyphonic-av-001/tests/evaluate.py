@@ -30,6 +30,13 @@ def write_out(reward_path: Path, report_path: Path, reward: int, report: dict):
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True)
@@ -50,7 +57,9 @@ def main():
         return
 
     try:
-        pred_data = json.loads(pred_file.read_text(encoding="utf-8"))
+        pred_data = json.loads(
+            pred_file.read_text(encoding="utf-8"), object_pairs_hook=unique_object_fields
+        )
     except Exception as e:
         write_out(reward_path, report_path, 0, {"pass": False, "error": f"malformed json: {e}"})
         return

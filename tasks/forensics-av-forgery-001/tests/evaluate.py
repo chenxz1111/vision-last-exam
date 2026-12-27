@@ -5,6 +5,13 @@ import json
 from pathlib import Path
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True, type=Path)
@@ -21,7 +28,9 @@ def main() -> int:
         report["error"] = f"missing prediction file: {args.pred}"
     else:
         try:
-            data = json.loads(args.pred.read_text(encoding="utf-8"))
+            data = json.loads(
+                args.pred.read_text(encoding="utf-8"), object_pairs_hook=unique_object_fields
+            )
             if not isinstance(data, dict) or not isinstance(data.get("clips"), dict):
                 raise ValueError("root must be object with dict 'clips'")
             pc = data["clips"]

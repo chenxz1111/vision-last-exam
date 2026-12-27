@@ -5,6 +5,13 @@ import json
 from pathlib import Path
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True)
@@ -18,7 +25,7 @@ def main():
     min_correct = int(gt.get("min_correct", len(gt_clips)))
 
     try:
-        pred = json.loads(Path(args.pred).read_text())
+        pred = json.loads(Path(args.pred).read_text(), object_pairs_hook=unique_object_fields)
     except Exception as e:
         Path(args.reward).write_text("0\n")
         Path(args.report).write_text(json.dumps({"passed": False, "error": f"Invalid JSON: {e}"}, indent=2))

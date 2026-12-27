@@ -11,6 +11,13 @@ VALID_LABELS = {
 }
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True)
@@ -31,7 +38,9 @@ def main():
         return
 
     try:
-        raw = json.loads(pred_path.read_text(encoding="utf-8"))
+        raw = json.loads(
+            pred_path.read_text(encoding="utf-8"), object_pairs_hook=unique_object_fields
+        )
         if isinstance(raw, dict):
             pred_map = raw.get("predictions", raw)
             if not isinstance(pred_map, dict):

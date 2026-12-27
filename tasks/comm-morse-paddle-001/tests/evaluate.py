@@ -16,6 +16,13 @@ def write_outputs(reward_path: Path, report_path: Path, reward: int, report: dic
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def unique_object_fields(pairs):
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gt", required=True)
@@ -38,7 +45,9 @@ def main() -> int:
         return 0
 
     try:
-        pred_data = json.loads(pred_path.read_text(encoding="utf-8"))
+        pred_data = json.loads(
+            pred_path.read_text(encoding="utf-8"), object_pairs_hook=unique_object_fields
+        )
     except Exception as exc:
         report = {"status": "invalid_json", "error": str(exc), "correct": 0, "total": len(gt_clips), "reward": 0}
         write_outputs(reward_path, report_path, 0, report)

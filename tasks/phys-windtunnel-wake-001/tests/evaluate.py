@@ -20,13 +20,10 @@ def normalize_label(raw) -> str:
 
 
 def unique_object_fields(pairs):
-    # Reject conflicting or redundant literal keys before JSON decoding drops them.
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON object key: {key!r}")
-        result[key] = value
-    return result
+    """Reject ambiguous names per object, preserving the original keys."""
+    if len({key.strip() for key, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate or whitespace-colliding JSON key")
+    return dict(pairs)
 
 
 def main() -> int:
