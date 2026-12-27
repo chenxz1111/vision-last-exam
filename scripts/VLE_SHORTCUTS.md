@@ -53,6 +53,45 @@ python3 -m json.tool "$run/graded/scores.json"
 Running this before recording answers is a dry run. All applicable entries
 will be `missing`. Pick a new output directory to score the real submissions.
 
+## Blind prompt-only check
+
+For the [non-visual baseline](../docs/TASK_DESIGN.md#41-zero-leakage--non-visual-shortcut-prevention),
+run `prompt` in a fresh, offline session. Show only the instruction text.
+Do not share previews, filenames from the source task, examples from prior
+trials, or feedback. The workspace must be empty, including subdirectories.
+Keep the original session log private for human review.
+
+The external runner can save an optional `prompt_run.json` beside its archived
+`answer.json`, outside the solver's workspace. For example:
+
+```json
+{
+  "task": "demo-001",
+  "solver": "local-solver-v1",
+  "kind": "blind",
+  "offline": true,
+  "completed": true,
+  "instruction_sha256": "<SHA-256 of instruction.md delivered to this session>",
+  "answer_sha256": "<SHA-256 of the raw submitted bytes>"
+}
+```
+
+Set `kind` to `guess` for a guess or `probe` for a fixed rule or fixture.
+Use `blind` only for a fresh attempt to solve the task from its text.
+With `--run-dir`, the tool compares the task and both byte digests. It
+cannot authenticate the runner, its isolation, or the claims in this file.
+The record never affects the task reward.
+
+Inspect `by_variant.prompt.hits` even if the original failed or was omitted.
+Investigate every hit for leakage, regular label patterns, prior knowledge
+or chance. `zeroes_by_evidence` separates `reported_blind`, `reported_guess`
+and `reported_probe` from `no_manifest`, `no_record` and `invalid_record`
+(including incomplete runs). Empty, malformed or scalar JSON and
+keys colliding before or after whitespace trimming go to `inspect_answer` first. A zero on an empty object tests the grader.
+Even for `reported_blind`, review the log and check schema validity, time
+limits and the solver's actual inputs before interpreting a zero. This
+diagnostic cannot certify random-guess odds or a frontier-model failure.
+
 ## What each condition changes
 
 Repeat `--task` and `--variant` to select a set explicitly. No whole-corpus
@@ -118,12 +157,16 @@ workspace. It supports verifiers using this file and their own test data.
 `--timeout` sets a per-verifier limit in seconds (default 60).
 
 - `graded` carries a binary reward. `missing`, `not_applicable` and `error`
-  carry null rewards. A timeout, nonzero verifier exit, invalid reward or
-  inconsistent report is an error. Preparation or scoring with any per-case
+  carry null rewards. A timeout, nonzero verifier exit, invalid reward, extra
+  `reward.json` or inconsistent report is an error. Preparation or scoring with any per-case
   error exits 2. Check diagnostics before using a partial run.
 - Compare only with a passing original. Spatial and shuffle comparisons
   also require a passing re-encoding control. A retained score is marked
   `review_retained_score`. Byte-identical submissions are flagged separately.
+- `by_variant` reports raw `hits` among `statuses.graded`. For other conditions
+  relative to the original, `paired_hits` and `paired` count only graded rows
+  with the required passing controls. These are submission counts, including
+  guesses and fixtures. A denominator of zero means no eligible comparison.
 - Use fresh sessions with identical budgets, preprocessing and stopping
   rules. Record which inputs were accessed, solver identity, failures and
   withheld submissions separately. Guessing, prior knowledge or redundant

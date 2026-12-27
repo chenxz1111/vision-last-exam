@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import os
@@ -50,17 +50,24 @@ def read(path, limit=16 << 20):
     return data
 
 
-def object_json(path):
+def strict_json(data, *, check_trimmed=False):
     def unique(pairs):
         obj = dict(pairs)
-        if len(obj) != len(pairs):
+        if len(obj) != len(pairs) or (check_trimmed and len({k.strip() for k in obj}) != len(obj)):
             raise AuditError("ambiguous diagnostics")
         return obj
 
     def reject(_):
         raise AuditError("non-finite diagnostics")
 
-    data = json.loads(read(path), object_pairs_hook=unique, parse_float=Decimal, parse_constant=reject)
+    try:
+        return json.loads(data, object_pairs_hook=unique, parse_float=Decimal, parse_constant=reject)
+    except InvalidOperation as exc:
+        raise AuditError("invalid decimal") from exc
+
+
+def object_json(path):
+    data = strict_json(read(path))
     if not isinstance(data, dict):
         raise AuditError("invalid diagnostics")
     return data
@@ -92,6 +99,8 @@ def grade(task, raw, timeout):
                 raise AuditError("verifier timeout") from None
         if code:
             raise AuditError(f"verifier exit {code}")
+        if os.path.lexists(logs / "reward.json"):
+            raise AuditError("unexpected reward.json can override reward.txt")
         token = read(logs / "reward.txt", 64).strip()
         if not re.fullmatch(rb"[01](?:\.0+)?", token):
             raise AuditError("nonbinary reward")
@@ -141,9 +150,62 @@ def check_manifest(root, task, variant, fingerprint, entry):
     files = files_under(base / "input")
     if files != m.get("inputs") or files.get("instruction.md") != m["instruction_sha256"]:
         raise AuditError("input has changed")
-    if not (base / "input/workspace").is_dir():
+    workspace = base / "input/workspace"
+    if not workspace.is_dir():
         raise AuditError("workspace missing")
+    if variant == "prompt":
+        names = {p.name for p in workspace.parent.iterdir()}
+        if names != {"instruction.md", "workspace"} or any(workspace.iterdir()):
+            raise AuditError("unexpected prompt input")
     return entry["manifest_sha256"]
+
+
+def prompt_evidence(answer, raw, row, task):
+    """A solver's optional record is a claim only. Never change the verifier's reward."""
+    try:
+        value = strict_json(raw, check_trimmed=True)
+    except (AuditError, ValueError, RecursionError):
+        return "inspect_answer"
+    if not isinstance(value, (dict, list)) or not value:
+        return "inspect_answer"
+    if "manifest_sha256" not in row:
+        return "no_manifest"
+    path = answer.with_name("prompt_run.json")
+    try:
+        if not path.is_symlink() and not path.exists():
+            return "no_record"
+        record = object_json(path)
+        if (record.get("task") == task.name and record.get("offline") is True
+                and record.get("completed") is True
+                and isinstance(record.get("solver"), str) and record["solver"].strip()
+                and record.get("instruction_sha256") == checksum(task / "instruction.md")
+                and record.get("answer_sha256") == row["answer_sha256"]
+                and record.get("kind") in ("blind", "guess", "probe")):
+            return "reported_" + record["kind"]
+    except (AuditError, OSError, ValueError, RecursionError):
+        pass
+    return "invalid_record"
+
+
+def by_variant(results):
+    """Keep raw hits visible even when the original or codec control did not pass."""
+    summary = {}
+    for variant in VARIANTS:
+        rows = [r for r in results if r["variant"] == variant]
+        if not rows:
+            continue
+        graded = [r for r in rows if r["status"] == "graded"]
+        item = {"statuses": dict(Counter(r["status"] for r in rows)),
+                "hits": sum(r["reward"] for r in graded)}
+        if variant == "prompt":
+            item["zeroes_by_evidence"] = dict(Counter(
+                r["prompt_evidence"] for r in graded if r["reward"] == 0))
+        if variant != "original":
+            pairs = [r for r in graded if r["comparison"] in
+                     ("score_drop", "review_retained_score", "control_pass", "control_drop")]
+            item.update(paired=len(pairs), paired_hits=sum(r["reward"] for r in pairs))
+        summary[variant] = item
+    return summary
 
 
 def compare(rows):
@@ -203,6 +265,8 @@ def score(args, names, plan):
                 row["answer_sha256"] = hashlib.sha256(raw).hexdigest()
                 row["reward"] = grade(task, raw, args.timeout)
                 row["status"] = "graded"
+                if variant == "prompt":
+                    row["prompt_evidence"] = prompt_evidence(answer, raw, row, task)
             except (AuditError, OSError, ValueError, RecursionError) as exc:
                 row["error"] = str(exc) if isinstance(exc, AuditError) else type(exc).__name__
         compare(subset)
@@ -212,7 +276,7 @@ def score(args, names, plan):
               "preparation_sha256": checksum(args.run_dir / "prepared.json") if plan else None,
               "evidence": "unverified_archive", "statuses": dict(counts),
               "comparisons": dict(Counter(r["comparison"] for r in results if "comparison" in r)),
-              "results": results}
+              "by_variant": by_variant(results), "results": results}
     write_json(args.out / "scores.json", report)
     print(json.dumps(report["statuses"]))
     return 2 if counts["error"] else 0

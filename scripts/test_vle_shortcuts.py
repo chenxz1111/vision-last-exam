@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from vle_inputs import AuditError, VARIANTS, describe, files_under, task_names
+from vle_inputs import AuditError, VARIANTS, checksum, describe, files_under, task_names
 from vle_shortcuts import grade, main
 from vle_variants import binary, check_timing, display_size, pixels, probe, shuffled
 
@@ -123,6 +123,78 @@ echo "{\\"reward\\":$score}" > "$VLE_LOG_DIR/report.json"
         self.assertEqual(set(files_under(self.case("prompt") / "input")), {"instruction.md"})
         self.assertFalse((self.case("original") / "input").exists())
 
+    def test_prompt_rejects_directory_name_leaks(self):
+        self.prepare("prompt")
+        self.answer("prompt", GOOD)
+        (self.case("prompt") / "input/workspace/hidden-hint").mkdir()
+        self.assertEqual(self.score("--run-dir", str(self.run_dir)), 2)
+        report = json.loads(self.results_path.read_text())
+        self.assertEqual(report["by_variant"]["prompt"]["statuses"], {"error": 1})
+        self.assertFalse(report["by_variant"]["prompt"]["zeroes_by_evidence"])
+
+    def test_prompt_hit_visible_without_passing_original(self):
+        self.answer("original", b"wrong")
+        self.answer("prompt", GOOD)
+        self.assertEqual(self.score(), 0)
+        report = json.loads(self.results_path.read_text())
+        self.assertEqual(report["comparisons"], {"no_passing_control": 1})
+        self.assertEqual(report["by_variant"]["prompt"], {
+            "hits": 1, "statuses": {"graded": 1}, "zeroes_by_evidence": {},
+            "paired": 0, "paired_hits": 0})
+
+    def test_prompt_records_are_optional_and_self_reported(self):
+        self.prepare("prompt")
+        raw = b'{"a": 0}\n'
+        self.answer("prompt", raw)
+        path = self.answers / NAME / "prompt/prompt_run.json"
+        record = dict(task=NAME, solver="fixture", completed=True, offline=True, kind="blind",
+                      instruction_sha256=checksum(self.task / "instruction.md"),
+                      answer_sha256=hashlib.sha256(raw).hexdigest())
+        for i, (change, expected) in enumerate([
+                (None, "no_record"), ({}, "reported_blind"), ({"kind": "probe"}, "reported_probe"),
+                ({"kind": "guess"}, "reported_guess"), ({"answer_sha256": "stale"}, "invalid_record"),
+                ({"instruction_sha256": "stale"}, "invalid_record"), ({"offline": 1}, "invalid_record"),
+                ({"completed": False}, "invalid_record"), ({"task": "other"}, "invalid_record")]):
+            if change is not None:
+                path.write_text(json.dumps({**record, **change}))
+            dest = self.root / str(i)
+            self.assertEqual(self.cli("score", dest, "--answers", str(self.answers),
+                                      "--run-dir", str(self.run_dir)), 0)
+            report = json.loads((dest / "scores.json").read_text())
+            self.assertEqual(report["by_variant"]["prompt"]["zeroes_by_evidence"], {expected: 1})
+            self.assertEqual(report["evidence"], "unverified_archive")
+        self.assertEqual(self.score(), 0)
+        row = json.loads(self.results_path.read_text())["results"][0]
+        self.assertEqual(row["prompt_evidence"], "no_manifest")
+
+    def test_bad_prompt_record_cannot_override_a_grade(self):
+        self.prepare("prompt")
+        self.answer("prompt", b'{"a": 0}')
+        path = self.answers / NAME / "prompt/prompt_run.json"
+        path.write_text('{"kind":"blind","kind":"guess"}')
+        for dest in (self.results, self.root / "linked"):
+            if dest != self.results:
+                path.unlink()
+                path.symlink_to(self.verifier)
+            self.assertEqual(self.cli("score", dest, "--answers", str(self.answers),
+                                      "--run-dir", str(self.run_dir)), 0)
+            row = json.loads((dest / "scores.json").read_text())["results"][0]
+            self.assertEqual((row["prompt_evidence"], row["reward"]), ("invalid_record", 0))
+
+    def test_malformed_and_empty_answers_are_not_blind_failures(self):
+        self.prepare("prompt")
+        self.answers.mkdir()
+        for i, raw in enumerate((b"", b"{}", b"[ ]", b"null", b'{"k":1,"k":0}',
+                                 b'{"nested":{"x":2," x ":1}}', b'{"k":NaN}', b'{"k":1e9999999999999999999999}')):
+            folder = self.answers / NAME / "prompt"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "answer.json").write_bytes(raw)
+            dest = self.root / str(i)
+            self.assertEqual(self.cli("score", dest, "--answers", str(self.answers),
+                                      "--run-dir", str(self.run_dir)), 0)
+            row = json.loads((dest / "scores.json").read_text())["results"][0]
+            self.assertEqual((row["prompt_evidence"], row["reward"]), ("inspect_answer", 0))
+
     def test_stills_and_external_audio(self):
         for name in ("a.jpg", "b.jpg", "hints.csv", "voice.wav"):
             (self.media / name).write_text("test")
@@ -153,6 +225,9 @@ echo "{\\"reward\\":$score}" > "$VLE_LOG_DIR/report.json"
         self.assertEqual(report["evidence"], "unverified_archive")
         self.assertEqual(report["comparisons"], {"review_retained_score": 1, "score_drop": 1})
         self.assertTrue(report["results"][1]["same_bytes_as_control"])
+        self.assertEqual(report["by_variant"]["prompt"]["paired_hits"], 1)
+        self.assertEqual(report["by_variant"]["last"]["paired"], 1)
+        self.assertEqual(report["by_variant"]["last"]["paired_hits"], 0)
 
     def test_no_submissions_still_records_every_planned_condition(self):
         (self.media / "a.jpg").write_bytes(b"X")
@@ -162,6 +237,7 @@ echo "{\\"reward\\":$score}" > "$VLE_LOG_DIR/report.json"
         report = json.loads(self.results_path.read_text())
         self.assertEqual(report["statuses"], {"missing": 2})
         self.assertTrue(all(r["reward"] is None for r in report["results"]))
+        self.assertEqual(report["by_variant"]["prompt"]["zeroes_by_evidence"], {})
 
     def test_manifest_drift_cannot_hide_a_submission(self):
         self.prepare("prompt")
@@ -209,6 +285,15 @@ echo "{\\"reward\\":$score}" > "$VLE_LOG_DIR/report.json"
                                   "--run-dir", str(self.run_dir)), 2)
         self.assertEqual(json.loads((self.root / "again/scores.json").read_text())["statuses"], {"error": 2})
 
+    def test_competing_reward_file_is_an_error(self):
+        with self.verifier.open("a") as f:
+            f.write('echo "{}" > "$VLE_LOG_DIR/reward.json"\n')
+        self.answer("prompt", GOOD)
+        self.assertEqual(self.score(), 2)
+        report = json.loads(self.results_path.read_text())
+        self.assertIsNone(report["results"][0]["reward"])
+        self.assertEqual(report["by_variant"]["prompt"]["hits"], 0)
+
     def test_verifier_errors_are_not_zeroes(self):
         for script in ("exit 1", "exit 0", "sleep 10",
                        """echo 0 > "$VLE_LOG_DIR/reward.txt"
@@ -227,6 +312,8 @@ echo '{}' > "$VLE_LOG_DIR/report.json" """):
         self.assertEqual(self.score(), 0)
         report = json.loads(self.results_path.read_text())
         self.assertEqual(report["comparisons"], {"codec_control_unavailable": 1, "control_drop": 1})
+        self.assertEqual(report["by_variant"]["sparse"], {
+            "hits": 1, "statuses": {"graded": 1}, "paired": 0, "paired_hits": 0})
 
     def test_missing_roundtrip_prevents_spatial_comparison(self):
         self.answer("original", GOOD)
