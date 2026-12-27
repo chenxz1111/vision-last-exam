@@ -2,27 +2,35 @@
 """Deterministic verifier for sport-cueball-leave-001."""
 import argparse
 import json
-import math
 import sys
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
 SHOT_KEYS = [str(i) for i in range(1, 9)]
 
 
-def parse_point(raw) -> tuple[float, float] | None:
-    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+def parse_point(raw) -> tuple[Decimal, Decimal] | None:
+    if not isinstance(raw, list) or len(raw) != 2:
         return None
-    try:
-        x = float(raw[0])
-        y = float(raw[1])
-    except (TypeError, ValueError):
+    # Only JSON number tokens go through the two Decimal parsers.
+    if not all(isinstance(v, Decimal) and v.is_finite() and 0 <= v <= 1 for v in raw):
         return None
-    if not (math.isfinite(x) and math.isfinite(y)):
-        return None
-    if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
-        return None
-    return (x, y)
+    return raw[0], raw[1]
+
+
+def shot_distances(parsed, gt_shots):
+    # Retain small offsets when squaring, even for long coordinate literals.
+    digits = max(len(v.as_tuple().digits) for point in parsed.values() for v in point)
+    with localcontext() as ctx:
+        # Bound the cost of square roots for unusually long submissions.
+        ctx.prec = max(ctx.prec, min(2 * digits + 10, 1024))
+        distances = {}
+        for k in SHOT_KEYS:
+            px, py = parsed[k]
+            gx, gy = gt_shots[k]
+            dx, dy = px - gx, py - gy
+            distances[k] = (dx * dx + dy * dy).sqrt()
+        return distances, sum(distances.values()) / len(distances)
 
 
 def main() -> int:
@@ -33,16 +41,16 @@ def main() -> int:
     parser.add_argument("--report", required=True, type=Path)
     args = parser.parse_args()
 
-    gt_data = json.loads(args.gt.read_text(encoding="utf-8"))
-    gt_shots = {k: tuple(float(v) for v in gt_data["shots"][k]) for k in SHOT_KEYS}
+    gt_data = json.loads(args.gt.read_text(encoding="utf-8"), parse_float=Decimal)
+    gt_shots = gt_data["shots"]
     scoring = gt_data.get("scoring", {})
-    mean_thresh = float(scoring.get("mean_dist_threshold", 0.08))
-    max_thresh = float(scoring.get("max_dist_threshold", 0.15))
+    mean_thresh = scoring.get("mean_dist_threshold", Decimal("0.08"))
+    max_thresh = scoring.get("max_dist_threshold", Decimal("0.15"))
     d_tol = float(scoring.get("d_tol", 0.20))
 
     report = {
         "task": "vle/sport-cueball-leave-001",
-        "gt_shots": {k: list(gt_shots[k]) for k in SHOT_KEYS},
+        "gt_shots": {k: list(map(float, gt_shots[k])) for k in SHOT_KEYS},
         "pred_shots": None,
         "valid_format": False,
         "per_shot_dist": None,
@@ -51,8 +59,8 @@ def main() -> int:
         "max_dist": None,
         "continuous_score": 0.0,
         "pass_thresholds": {
-            "mean_dist_lte": mean_thresh,
-            "max_dist_lte": max_thresh,
+            "mean_dist_lte": float(mean_thresh),
+            "max_dist_lte": float(max_thresh),
         },
         "reward": 0,
         "error": None,
@@ -62,8 +70,10 @@ def main() -> int:
         report["error"] = f"prediction file not found: {args.pred}"
     else:
         try:
-            pred_data = json.loads(args.pred.read_text(encoding="utf-8"))
-        except Exception as e:
+            pred_data = json.loads(
+                args.pred.read_text(encoding="utf-8"), parse_float=Decimal, parse_int=Decimal
+            )
+        except (OSError, ValueError, InvalidOperation, RecursionError) as e:
             pred_data = None
             report["error"] = f"invalid JSON: {e}"
 
@@ -73,29 +83,17 @@ def main() -> int:
                 parsed = {k: parse_point(raw_shots[k]) for k in SHOT_KEYS}
                 if all(parsed[k] is not None for k in SHOT_KEYS):
                     report["valid_format"] = True
-                    report["pred_shots"] = {k: [parsed[k][0], parsed[k][1]] for k in SHOT_KEYS}
+                    distances, mean_dist = shot_distances(parsed, gt_shots)
+                    max_dist = max(distances.values())
+                    passed = mean_dist <= mean_thresh and max_dist <= max_thresh
 
-                    distances = {}
-                    per_score = {}
-                    for k in SHOT_KEYS:
-                        px, py = parsed[k]
-                        gx, gy = gt_shots[k]
-                        # Use decimal differences so exact threshold offsets stay inclusive.
-                        dx = Decimal(str(px)) - Decimal(str(gx))
-                        dy = Decimal(str(py)) - Decimal(str(gy))
-                        distances[k] = (dx * dx + dy * dy).sqrt()
-                        s = max(0.0, 1.0 - float(distances[k]) / d_tol)
-                        per_score[k] = round(s, 6)
-
-                    # Round individual distances for display only, after deciding the reward.
-                    dists = distances.values()
-                    scores = list(per_score.values())
-                    mean_dist = sum(dists) / len(dists)
-                    max_dist = max(dists)
-                    cont_score = sum(scores) / len(scores)
-                    passed = (mean_dist <= Decimal(str(mean_thresh))
-                              and max_dist <= Decimal(str(max_thresh)))
-
+                    # Only the diagnostics use binary floats and display rounding.
+                    report["pred_shots"] = {k: list(map(float, parsed[k])) for k in SHOT_KEYS}
+                    per_score = {
+                        k: round(max(0.0, 1.0 - float(d) / d_tol), 6)
+                        for k, d in distances.items()
+                    }
+                    cont_score = sum(per_score.values()) / len(per_score)
                     report["per_shot_dist"] = {k: round(float(d), 6) for k, d in distances.items()}
                     report["per_shot_score"] = per_score
                     report["mean_dist"] = float(mean_dist)
