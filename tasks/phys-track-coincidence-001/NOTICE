@@ -1,0 +1,14 @@
+Thomas McCauley (2016). Event display file derived from
+/Jet/Run2011A-12Oct2013-v1/AOD. CERN Open Data Portal.
+https://doi.org/10.7483/OPENDATA.CMS.VX5Q.36BB
+https://opendata.cern.ch/record/619
+
+CMS Open Data is released under the Creative Commons CC0 1.0 waiver.
+https://creativecommons.org/publicdomain/zero/1.0/
+https://opendata.cern.ch/docs/cms-completes-2010-2011-pp-data
+
+The authors selected reconstructed tracks from 14 proton collision events,
+pooled their directions, discretized angles, reassigned display coordinates
+and rendered three spot fields. The pooled collision display and its wiring
+are controlled transformations. The ambiguity labels are derived properties
+of the declared matching model. No endorsement by CMS or CERN is implied.
