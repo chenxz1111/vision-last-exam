@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 from vle_inputs import AuditError, VARIANTS, checksum, describe, files_under, task_names
 from vle_shortcuts import grade, main, modality_summary
-from vle_variants import binary, check_timing, display_size, pixels, probe, require_single, shuffled
+from vle_variants import (binary, check_timing, display_size, passthrough_args, pixels, probe,
+                          require_single, shuffled)
 
 try:
     from PIL import Image
@@ -483,6 +484,18 @@ echo '{}' > "$VLE_LOG_DIR/report.json" """):
         self.assertEqual(self.score(), 0)
         report = json.loads(self.results_path.read_text())
         self.assertEqual(report["comparisons"], {"codec_control_unavailable": 1})
+
+    def test_frame_passthrough_by_executable(self):
+        self.addCleanup(passthrough_args.cache_clear)
+        modern = b"-fps_mode[:stream_specifier] mode\n"
+        old = b"-vsync value\n"
+        with patch("subprocess.check_output", side_effect=[old, old + modern, modern, b""]) as help_call:
+            self.assertEqual(passthrough_args("legacy"), ("-vsync", "0"))
+            for name in ("both", "current", "both"):
+                self.assertEqual(passthrough_args(name), ("-fps_mode", "passthrough"))
+            self.assertEqual(help_call.call_count, 3)
+            with self.assertRaises(AuditError):
+                passthrough_args("unsupported")
 
     def test_irregular_presentation_times_despite_same_average(self):
         stream = {"time_base": "1/1000", "nb_frames": "4"}

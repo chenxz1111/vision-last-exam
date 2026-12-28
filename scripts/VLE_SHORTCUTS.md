@@ -16,7 +16,10 @@ between runs. Use a separate sandbox for untrusted code.
 
 Use Python 3.11+ on Linux or macOS. Inventory and prompt-only preparation need
 the standard library and Git for a Git checkout. Video transformations need
-FFmpeg with libx264rgb and ffprobe. Install Pillow and NumPy for pixel operations.
+FFmpeg with libx264rgb and ffprobe. RGB decoding uses `-fps_mode passthrough`
+or the older `-vsync 0` if needed. MP4 stream copies for mute and audio-only
+also require the muxer's `-movie_timescale` option. Install Pillow and NumPy
+for pixel operations.
 `VLE_FFMPEG` and `VLE_FFPROBE` override executable paths. The optional
 imageio-ffmpeg package can provide FFmpeg. Install the task's verifier
 dependencies in the Python environment used for scoring.

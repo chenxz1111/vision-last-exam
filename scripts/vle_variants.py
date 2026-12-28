@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from contextlib import contextmanager
 from fractions import Fraction
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -298,6 +299,18 @@ def flush_block(block, m, seen, writer, order_hash):
     return count
 
 
+@lru_cache(maxsize=4)
+def passthrough_args(ff):
+    """Keep one RGB frame per input frame, including at irregular timestamps."""
+    help_text = subprocess.check_output([ff, "-hide_banner", "-h", "long"], timeout=10)
+    options = {line.split()[0].split(b"[")[0] for line in help_text.splitlines() if line.startswith(b"-")}
+    if b"-fps_mode" in options:
+        return "-fps_mode", "passthrough"
+    if b"-vsync" in options:
+        return "-vsync", "0"
+    raise AuditError("FFmpeg lacks a frame passthrough option")
+
+
 def transcode(src, dst, m, edit, stream, audio, ff):
     """Bound memory to a short group of RGB frames. Never decode a whole movie into RAM."""
     from PIL import Image
@@ -313,7 +326,7 @@ def transcode(src, dst, m, edit, stream, audio, ff):
         check_timing(src, stream, rate)
     base = [ff, "-v", "error", "-nostdin", "-threads", "1"]
     local = ["-protocol_whitelist", "file", "-f", "mov", "-i", src]
-    decode = [*base, *local, "-map", "0:v:0", "-vsync", "0", "-pix_fmt", "rgb24"]
+    decode = [*base, *local, "-map", "0:v:0", *passthrough_args(ff), "-pix_fmt", "rgb24"]
     if variant == "first":
         decode += ["-frames:v", "1"]
     decode += ["-f", "rawvideo", "pipe:1"]
