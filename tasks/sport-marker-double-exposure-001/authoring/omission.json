@@ -1,0 +1,106 @@
+{
+  "A": {
+    "source_panels_identical": 160,
+    "alternative_panels_identical": 159,
+    "altered_panels": [
+      65
+    ],
+    "changed_scored_orders": [
+      64
+    ],
+    "max_intensity_source_and_alternative": [
+      195,
+      195
+    ],
+    "intact_prefix_excluding_peak_1_5": 15,
+    "peak_both": 2,
+    "edits_time_id_axis_delta": [
+      [
+        127,
+        37,
+        "X",
+        2
+      ],
+      [
+        127,
+        37,
+        "Y",
+        1
+      ],
+      [
+        128,
+        23,
+        "Y",
+        -2
+      ],
+      [
+        128,
+        23,
+        "Z",
+        -1
+      ],
+      [
+        129,
+        37,
+        "X",
+        1
+      ],
+      [
+        130,
+        23,
+        "Y",
+        -1
+      ]
+    ],
+    "all_panels_unchanged_in_this_omission": 319
+  },
+  "B": {
+    "source_panels_identical": 160,
+    "alternative_panels_identical": 159,
+    "altered_panels": [
+      110
+    ],
+    "changed_scored_orders": [
+      109
+    ],
+    "max_intensity_source_and_alternative": [
+      162,
+      162
+    ],
+    "intact_prefix_excluding_peak_1_5": 32,
+    "peak_both": 2,
+    "edits_time_id_axis_delta": [
+      [
+        217,
+        10,
+        "X",
+        -1
+      ],
+      [
+        217,
+        10,
+        "Y",
+        -2
+      ],
+      [
+        218,
+        4,
+        "Y",
+        1
+      ],
+      [
+        218,
+        4,
+        "Z",
+        2
+      ],
+      [
+        219,
+        4,
+        "Z",
+        1
+      ]
+    ],
+    "all_panels_unchanged_in_this_omission": 319
+  }
+}

@@ -1,0 +1,16 @@
+Optical motion-capture measurements
+
+Capital University of Physical Education and Sports (2026).
+A Synchronized Marker-based and Markerless Motion Capture Dataset.
+Zenodo. https://doi.org/10.5281/zenodo.18377667
+Source record https://zenodo.org/records/18377667
+Source license Creative Commons Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+Only the marker-coordinate files 1/HighKnees.trc and 1/JumpingJacks.trc
+from 02_marker_based_data.zip were used in this task. The supplied
+representations select time windows, smooth and rotate the coordinates,
+permute the marker IDs, quantize the positions, and render the observations
+as superposed pairs of alternating orthographic projections. No video or participant metadata
+is included. The derivative marker displays and calibration records are
+shared under CC BY 4.0. No endorsement is implied.
