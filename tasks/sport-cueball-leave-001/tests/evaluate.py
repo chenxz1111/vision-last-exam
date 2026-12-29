@@ -4,6 +4,8 @@ import argparse
 import json
 import sys
 from decimal import Decimal, InvalidOperation, localcontext
+from fractions import Fraction
+from math import isqrt, lcm
 from pathlib import Path
 
 SHOT_KEYS = [str(i) for i in range(1, 9)]
@@ -31,6 +33,43 @@ def shot_distances(parsed, gt_shots):
             dx, dy = px - gx, py - gy
             distances[k] = (dx * dx + dy * dy).sqrt()
         return distances, sum(distances.values()) / len(distances)
+
+
+def within_thresholds(parsed, gt_shots, mean_thresh, max_thresh):
+    """Compare integer squared errors and enclose the sum by integer square roots."""
+    # All 16 reference coordinates exceed the maximum error, so no number
+    # arbitrarily close to 0 can be eligible. Check this before expanding a
+    # scientific-notation coordinate into its integer ratio.
+    pairs = [(x, y) for key in gt_shots for x, y in zip(parsed[key], gt_shots[key])]
+    if any(x < y - max_thresh or x > y + max_thresh for x, y in pairs):
+        return False
+
+    deltas = [Fraction(x) - Fraction(y) for x, y in pairs]
+    cap = Fraction(max_thresh)
+    total = Fraction(mean_thresh) * len(gt_shots)
+    scale = lcm(cap.denominator, total.denominator, *(q.denominator for q in deltas))
+    offsets = [q.numerator * (scale // q.denominator) for q in deltas]
+    squared = [x*x + y*y for x, y in zip(offsets[::2], offsets[1::2])]
+    if max(squared) > int(cap * scale) ** 2:
+        return False
+
+    # A non-square contributes strictly between floor and floor+1.
+    # Perfect squares include every possible exact tie: the positive
+    # irrational terms in a sum of square roots cannot cancel.
+    limit = int(total * scale)
+    bits = 0
+    while True:
+        lo = count = 0
+        for d in squared:
+            q = d << (2 * bits)
+            root = isqrt(q)
+            lo += root
+            count += root * root != q
+        if lo + count <= limit << bits:
+            return True
+        if lo >= limit << bits:
+            return False
+        bits = max(32, 2 * bits)
 
 
 def main() -> int:
@@ -85,7 +124,7 @@ def main() -> int:
                     report["valid_format"] = True
                     distances, mean_dist = shot_distances(parsed, gt_shots)
                     max_dist = max(distances.values())
-                    passed = mean_dist <= mean_thresh and max_dist <= max_thresh
+                    passed = within_thresholds(parsed, gt_shots, mean_thresh, max_thresh)
 
                     # Only the diagnostics use binary floats and display rounding.
                     report["pred_shots"] = {k: list(map(float, parsed[k])) for k in SHOT_KEYS}

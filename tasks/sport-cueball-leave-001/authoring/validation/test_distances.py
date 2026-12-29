@@ -44,6 +44,29 @@ class DistanceTests(unittest.TestCase):
         answer = json.dumps({"shots": shots}).replace('"TOKEN"', token)
         self.check_json(answer, expected, valid)
 
+    def test_equivalent_mean_literals(self):
+        # Exact integer square-root bounds put the means on opposite sides
+        # of the cutoff. Trailing zeros on x1 or y8 preserve the input.
+        cases = (
+            (1, '[[0.333372,0.383002],[0.917076,0.189602],[0.978476,0.770802],'
+                '[0.552584,0.311681],[0.708385,0.792564],[0.529572,0.462102],'
+                '[0.283056,0.5855],[0.8592,0.9003]]'),
+            (0, '[[0.3065452,0.3830002],[0.8902452,0.1896002],[0.9516449,0.7708002],'
+                '[0.6072449,0.2082786],[0.7867449,0.6861786],[0.5027449,0.4622786],'
+                '[0.3622451,0.5855],[0.9409843,0.9003]]'),
+        )
+        for expected, points in cases:
+            rows = json.loads(points, parse_float=str)
+            fields = [f'"{i}":[{x},{y}]' for i, (x, y) in enumerate(rows, 1)]
+            answer = '{"shots":{' + ','.join(fields) + '}}'
+            for variant in (
+                answer,
+                answer.replace(',', '0000,', 1),
+                answer.replace('0.9003]', '0.9003000000]'),
+            ):
+                with self.subTest(expected=expected, variant=variant):
+                    self.check_json(variant, expected)
+
     def test_literal_max_boundary(self):
         self.check_token("1", 0, "0.3768", 1)
         self.check_token("1", 0, "0.37680000000000001", 0)
@@ -71,6 +94,27 @@ class DistanceTests(unittest.TestCase):
     def test_numeric_tokens(self):
         self.check_token("8", 1, "1", 1)
         self.check_token("1", 0, "3768e-4", 1)
+
+    def test_long_max_boundary(self):
+        self.check_token("1", 0, "0.3768" + "0" * 1020, 1)
+        self.check_token("1", 0, "0.3768" + "0" * 1020 + "1", 0)
+        shots = json.loads((TASK / "tests/gt.json").read_text())["shots"]
+        shots["1"] = [0.3768, "Y"]
+        answer = json.dumps({"shots": shots})
+        self.check_json(answer.replace('"Y"', "0.3830" + "0" * 508 + "1"), 0)
+
+    def test_long_mean_boundary(self):
+        shots = json.loads((TASK / "tests/gt.json").read_text())["shots"]
+        for key, (x, y) in shots.items():
+            shots[key] = [round(x + 0.08, 4), y]
+        # The two opposite shifts cancel exactly, leaving the mean at 0.08.
+        shots["1"] = ["X", "Y"]
+        shots["2"][0] = "Z"
+        raw = json.dumps({"shots": shots})
+        raw = raw.replace('"X"', "0.3068" + "0" * 508 + "1")
+        raw = raw.replace('"Z"', "0.8904" + "9" * 509)
+        self.check_json(raw.replace('"Y"', "0.3830"), 1)
+        self.check_json(raw.replace('"Y"', "0.3830" + "0" * 508 + "1"), 0)
 
     def test_reference(self):
         self.check_reward({}, 1)
